@@ -3592,8 +3592,8 @@
   },
   {
     "id": "17ulrg6y",
-    "t": "Death Note",
-    "series": "Death Note",
+    "t": "Death Note. Black Edition",
+    "series": "Death Note. Black Edition",
     "a": [
       "Цугуми Ооба",
       "Такэси Обата"
@@ -3616,8 +3616,8 @@
   },
   {
     "id": "17ulrg6z",
-    "t": "Death Note",
-    "series": "Death Note",
+    "t": "Death Note. Black Edition",
+    "series": "Death Note. Black Edition",
     "a": [
       "Цугуми Ооба",
       "Такэси Обата"
@@ -3640,8 +3640,8 @@
   },
   {
     "id": "17ulrg70",
-    "t": "Death Note",
-    "series": "Death Note",
+    "t": "Death Note. Black Edition",
+    "series": "Death Note. Black Edition",
     "a": [
       "Цугуми Ооба",
       "Такэси Обата"
@@ -3664,8 +3664,8 @@
   },
   {
     "id": "17ulrg71",
-    "t": "Death Note",
-    "series": "Death Note",
+    "t": "Death Note. Black Edition",
+    "series": "Death Note. Black Edition",
     "a": [
       "Цугуми Ооба",
       "Такэси Обата"
@@ -3688,8 +3688,8 @@
   },
   {
     "id": "17ulrg72",
-    "t": "Death Note",
-    "series": "Death Note",
+    "t": "Death Note. Black Edition",
+    "series": "Death Note. Black Edition",
     "a": [
       "Цугуми Ооба",
       "Такэси Обата"
@@ -3712,8 +3712,8 @@
   },
   {
     "id": "17ulrg73",
-    "t": "Death Note",
-    "series": "Death Note",
+    "t": "Death Note. Black Edition",
+    "series": "Death Note. Black Edition",
     "a": [
       "Цугуми Ооба",
       "Такэси Обата"
@@ -29715,8 +29715,8 @@
   },
   {
     "id": "18fsry5c",
-    "t": "Maid Skaters. Горничные на скейтах",
-    "series": "Maid Skaters. Горничные на скейтах",
+    "t": "Maid Skater. Горничные на скейтах",
+    "series": "Maid Skater. Горничные на скейтах",
     "a": [
       "Судзусиро"
     ],
@@ -29728,7 +29728,7 @@
     "y": "2024",
     "isbn": "9785605095279",
     "pub": "Терлецки Комикс",
-    "c": "",
+    "c": "covers/maid-skater-gornichnye-na-skejtah/001.webp",
     "desc": "",
     "type": "Манга",
     "ageRating": "16+",
@@ -29737,8 +29737,8 @@
   },
   {
     "id": "18fsvd0q",
-    "t": "Maid Skaters. Горничные на скейтах",
-    "series": "Maid Skaters. Горничные на скейтах",
+    "t": "Maid Skater. Горничные на скейтах",
+    "series": "Maid Skater. Горничные на скейтах",
     "a": [
       "Судзусиро"
     ],
@@ -29750,7 +29750,7 @@
     "y": "2026",
     "isbn": "9785605300021",
     "pub": "Терлецки Комикс",
-    "c": "",
+    "c": "covers/maid-skater-gornichnye-na-skejtah/002.webp",
     "desc": "",
     "type": "Манга",
     "ageRating": "16+",
@@ -29772,7 +29772,7 @@
     "y": "2025",
     "isbn": "9785605299950",
     "pub": "Терлецки Комикс",
-    "c": "",
+    "c": "covers/eyo-frankenshtejn.webp",
     "desc": "",
     "type": "Манга",
     "ageRating": "16+",
@@ -29796,7 +29796,7 @@
     "y": "2025",
     "isbn": "9785605299981",
     "pub": "Терлецки Комикс",
-    "c": "",
+    "c": "covers/kappa-za-rabotoj.webp",
     "desc": "",
     "type": "Манга",
     "ageRating": "16+",
@@ -29818,7 +29818,7 @@
     "y": "2024",
     "isbn": "9785605095262",
     "pub": "Терлецки Комикс",
-    "c": "",
+    "c": "covers/brain-damage-vynos-mozga.webp",
     "desc": "",
     "type": "Манга",
     "ageRating": "18+",
