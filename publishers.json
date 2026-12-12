@@ -134,7 +134,7 @@
   {
     "id": "18lab17d",
     "name": "Лисий Лес",
-    "photo": "publishers/lisij-les.png",
+    "photo": "publishers/lisij-les.webp",
     "bio": "",
     "birth": "",
     "death": "",
@@ -143,7 +143,16 @@
   {
     "id": "18lab35g",
     "name": "Эксмо",
-    "photo": "publishers/eksmo.png",
+    "photo": "publishers/eksmo.webp",
+    "bio": "",
+    "birth": "",
+    "death": "",
+    "links": {}
+  },
+  {
+    "id": "18ljka0j",
+    "name": "Freedom",
+    "photo": "publishers/freedom.webp",
     "bio": "",
     "birth": "",
     "death": "",
