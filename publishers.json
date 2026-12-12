@@ -130,5 +130,23 @@
     "links": {
       "Сайт": "https://terletski.ru/"
     }
+  },
+  {
+    "id": "18lab17d",
+    "name": "Лисий Лес",
+    "photo": "publishers/lisij-les.png",
+    "bio": "",
+    "birth": "",
+    "death": "",
+    "links": {}
+  },
+  {
+    "id": "18lab35g",
+    "name": "Эксмо",
+    "photo": "publishers/eksmo.png",
+    "bio": "",
+    "birth": "",
+    "death": "",
+    "links": {}
   }
 ]
