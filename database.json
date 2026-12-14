@@ -31441,5 +31441,27 @@
     "ageRating": "16+",
     "oneshot": false,
     "binding": "Твёрдый"
+  },
+  {
+    "id": "18o1gpov",
+    "t": "After Märchen. После сказки",
+    "series": "After Märchen. После сказки",
+    "a": [
+      "Икуно Тадзима"
+    ],
+    "g": [
+      "Фэнтези"
+    ],
+    "v": 2,
+    "p": 240,
+    "y": "2026",
+    "isbn": "9785042522994",
+    "pub": "Комильфо",
+    "c": "",
+    "desc": "",
+    "type": "Манга",
+    "ageRating": "16+",
+    "oneshot": false,
+    "binding": "Твёрдый"
   }
 ]
