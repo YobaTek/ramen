@@ -31511,5 +31511,30 @@
     "ageRating": "16+",
     "oneshot": false,
     "binding": "Мягкий"
+  },
+  {
+    "id": "18o2g9w7",
+    "t": "Офис богов",
+    "series": "Офис богов",
+    "a": [
+      "Catharina Octorina"
+    ],
+    "g": [
+      "Романтика",
+      "Фэнтези",
+      "Комедия",
+      "Драма"
+    ],
+    "v": 1,
+    "p": 272,
+    "y": "2025",
+    "isbn": "9785042005879",
+    "pub": "Freedom",
+    "c": "",
+    "desc": "",
+    "type": "OEL-манга",
+    "ageRating": "16+",
+    "oneshot": false,
+    "binding": "Твёрдый"
   }
 ]
