@@ -33595,7 +33595,7 @@
     "y": "2022",
     "isbn": "9785758406816",
     "pub": "Фабрика комиксов",
-    "c": "",
+    "c": "covers/zhizn-brodyachego-kota/001.webp",
     "desc": "",
     "type": "Манга",
     "ageRating": "16+",
@@ -33618,7 +33618,7 @@
     "y": "2022",
     "isbn": "9785758406823",
     "pub": "Фабрика комиксов",
-    "c": "",
+    "c": "covers/zhizn-brodyachego-kota/002.webp",
     "desc": "",
     "type": "Манга",
     "ageRating": "16+",
@@ -33641,10 +33641,32 @@
     "y": "2022",
     "isbn": "9785758406830",
     "pub": "Фабрика комиксов",
-    "c": "",
+    "c": "covers/zhizn-brodyachego-kota/003.webp",
     "desc": "",
     "type": "Манга",
     "ageRating": "16+",
+    "oneshot": false,
+    "binding": "Мягкий"
+  },
+  {
+    "id": "18rdrhbs",
+    "t": "Девушка у моря",
+    "series": "Девушка у моря",
+    "a": [
+      "Инио Асано"
+    ],
+    "g": [
+      "Драма"
+    ],
+    "v": 2,
+    "p": 192,
+    "y": "2018",
+    "isbn": "9785758402603",
+    "pub": "Фабрика комиксов",
+    "c": "covers/devushka-u-morya/002.webp",
+    "desc": "",
+    "type": "Манга",
+    "ageRating": "18+",
     "oneshot": false,
     "binding": "Мягкий"
   }
