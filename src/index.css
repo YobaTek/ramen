@@ -1,0 +1,313 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Manrope", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-ink: #111318;
+  --color-ink-muted: #525866;
+  --color-ink-subtle: #646B7A;
+  --color-canvas: #F8F9FA;
+  --color-surface: #FFFFFF;
+  --color-accent: #D93829;
+  --color-accent-hover: #BD2B1D;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+    scrollbar-gutter: stable;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  @supports not (scrollbar-gutter: stable) {
+    html {
+      overflow-y: scroll;
+    }
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  a,
+  button,
+  [role="button"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  [role="button"]:focus-visible,
+  [role="menuitem"]:focus-visible,
+  summary:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible {
+    outline: 2px solid #D93829;
+    outline-offset: 2px;
+  }
+
+  .dark a:focus-visible,
+  .dark button:focus-visible,
+  .dark [role="button"]:focus-visible,
+  .dark [role="menuitem"]:focus-visible,
+  .dark summary:focus-visible,
+  .dark [tabindex]:not([tabindex="-1"]):focus-visible {
+    outline-color: #F05243;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Compositor-only overlay entrance animations (<= 180ms) */
+@keyframes ramen-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ramen-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ramen-drawer-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes ramen-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ramen-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ramen-sheet-in {
+  from {
+    opacity: 0.6;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-overlay-fade {
+  animation: ramen-fade-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-modal-in {
+  animation: ramen-modal-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-drawer-in {
+  animation: ramen-drawer-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-menu-in {
+  animation: ramen-menu-in 120ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast-in {
+  animation: ramen-toast-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sheet-in {
+  animation: ramen-sheet-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Clean custom scrollbars */
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 135, 150, 0.35) transparent;
+}
+
+.thin-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(128, 135, 150, 0.32);
+  border-radius: 9999px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 135, 150, 0.55);
+}
+
+/* Hide scrollbar on horizontal swipe strips where arrows provide desktop affordance */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Completed series wooden shelf plank (warm light-brown oak with organic wood grain) */
+.shelf-plank-wood {
+  background-color: #c8955f;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='12' viewBox='0 0 260 12'%3E%3Cpath d='M0 2.4 Q 45 1.1, 95 2.6 T 195 2.1 T 260 2.4' fill='none' stroke='%23744820' stroke-opacity='0.32' stroke-width='0.95'/%3E%3Cpath d='M0 5.5 Q 65 6.9, 130 5.1 T 260 5.5' fill='none' stroke='%235D3615' stroke-opacity='0.26' stroke-width='1.1'/%3E%3Cpath d='M0 8.8 Q 50 7.6, 115 9.1 T 225 8.4 T 260 8.8' fill='none' stroke='%236B421D' stroke-opacity='0.32' stroke-width='0.9'/%3E%3Cpath d='M0 4.0 Q 75 3.0, 150 4.3 T 260 3.9' fill='none' stroke='%23F6DCB8' stroke-opacity='0.38' stroke-width='0.75'/%3E%3Cpath d='M0 7.2 Q 85 8.2, 170 6.8 T 260 7.2' fill='none' stroke='%23F6DCB8' stroke-opacity='0.26' stroke-width='0.65'/%3E%3Cellipse cx='168' cy='6' rx='15' ry='1.8' fill='none' stroke='%236B421D' stroke-opacity='0.24' stroke-width='0.75'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, rgba(255, 240, 218, 0.34) 0%, rgba(255, 240, 218, 0) 35%, rgba(92, 54, 20, 0.16) 100%),
+    linear-gradient(90deg, #c6915a 0%, #d4a46f 24%, #bf8952 52%, #d19f68 78%, #c28d57 100%);
+  background-size: 260px 100%, 100% 100%, 100% 100%;
+  background-repeat: repeat-x, no-repeat, no-repeat;
+  border-top: 1px solid #e3be92;
+  border-bottom: 1px solid #966537;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 228, 0.45),
+    0 3px 6px -1px rgba(102, 63, 25, 0.24);
+}
+
+.dark .shelf-plank-wood {
+  background-color: #9f7042;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='12' viewBox='0 0 260 12'%3E%3Cpath d='M0 2.4 Q 45 1.1, 95 2.6 T 195 2.1 T 260 2.4' fill='none' stroke='%234A2B10' stroke-opacity='0.42' stroke-width='0.95'/%3E%3Cpath d='M0 5.5 Q 65 6.9, 130 5.1 T 260 5.5' fill='none' stroke='%233C210A' stroke-opacity='0.36' stroke-width='1.1'/%3E%3Cpath d='M0 8.8 Q 50 7.6, 115 9.1 T 225 8.4 T 260 8.8' fill='none' stroke='%2346270D' stroke-opacity='0.4' stroke-width='0.9'/%3E%3Cpath d='M0 4.0 Q 75 3.0, 150 4.3 T 260 3.9' fill='none' stroke='%23EAC496' stroke-opacity='0.28' stroke-width='0.75'/%3E%3Cpath d='M0 7.2 Q 85 8.2, 170 6.8 T 260 7.2' fill='none' stroke='%23EAC496' stroke-opacity='0.2' stroke-width='0.65'/%3E%3Cellipse cx='168' cy='6' rx='15' ry='1.8' fill='none' stroke='%2346270D' stroke-opacity='0.32' stroke-width='0.75'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, rgba(255, 226, 190, 0.2) 0%, rgba(255, 226, 190, 0) 36%, rgba(45, 25, 8, 0.28) 100%),
+    linear-gradient(90deg, #9c6d40 0%, #b1804f 26%, #946539 54%, #ab7b4b 80%, #98693c 100%);
+  border-top: 1px solid #c79a69;
+  border-bottom: 1px solid #5e3d1d;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 228, 194, 0.24),
+    0 4px 9px -1px rgba(0, 0, 0, 0.55);
+}
+
+/* Bookcase outer frame (vertical oak walls) */
+.shelf-bookcase-frame {
+  background-color: #c28e57;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='220' viewBox='0 0 14 220'%3E%3Cpath d='M3 0 Q 1.6 55, 3.2 110 T 2.8 220' fill='none' stroke='%236B421D' stroke-opacity='0.28' stroke-width='0.9'/%3E%3Cpath d='M7.2 0 Q 8.8 65, 6.9 135 T 7.4 220' fill='none' stroke='%235D3615' stroke-opacity='0.24' stroke-width='1'/%3E%3Cpath d='M11 0 Q 9.8 50, 11.3 115 T 10.8 220' fill='none' stroke='%23F6DCB8' stroke-opacity='0.3' stroke-width='0.75'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #cb9862 0%, #be8850 50%, #c8945e 100%);
+  background-size: 14px 220px, 100% 100%;
+  border: 1px solid #a67340;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 228, 0.4),
+    0 8px 20px -8px rgba(92, 54, 20, 0.25);
+}
+
+.dark .shelf-bookcase-frame {
+  background-color: #8f6237;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='220' viewBox='0 0 14 220'%3E%3Cpath d='M3 0 Q 1.6 55, 3.2 110 T 2.8 220' fill='none' stroke='%233C210A' stroke-opacity='0.4' stroke-width='0.9'/%3E%3Cpath d='M7.2 0 Q 8.8 65, 6.9 135 T 7.4 220' fill='none' stroke='%234A2B10' stroke-opacity='0.36' stroke-width='1'/%3E%3Cpath d='M11 0 Q 9.8 50, 11.3 115 T 10.8 220' fill='none' stroke='%23EAC496' stroke-opacity='0.22' stroke-width='0.75'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #986a3d 0%, #875b31 50%, #936539 100%);
+  border: 1px solid #6b4724;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 228, 194, 0.18),
+    0 10px 24px -8px rgba(0, 0, 0, 0.65);
+}
+
+/* Recessed warm wood cabinet back panel behind completed shelves */
+.shelf-cabinet-back {
+  background-color: #ecdec8;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='64' viewBox='0 0 320 64'%3E%3Cpath d='M0 10 Q 80 7, 160 11 T 320 10' fill='none' stroke='%239C6B3B' stroke-opacity='0.11' stroke-width='1'/%3E%3Cpath d='M0 24 Q 95 28, 190 23 T 320 25' fill='none' stroke='%238A5B2F' stroke-opacity='0.09' stroke-width='1.1'/%3E%3Cpath d='M0 39 Q 70 36, 155 41 T 320 38' fill='none' stroke='%239C6B3B' stroke-opacity='0.1' stroke-width='0.9'/%3E%3Cpath d='M0 54 Q 110 58, 220 53 T 320 55' fill='none' stroke='%237A4F26' stroke-opacity='0.09' stroke-width='1'/%3E%3Cpath d='M0 17 Q 85 15, 175 18 T 320 17' fill='none' stroke='%23FFF7EB' stroke-opacity='0.35' stroke-width='0.8'/%3E%3Cpath d='M0 46 Q 90 49, 180 45 T 320 47' fill='none' stroke='%23FFF7EB' stroke-opacity='0.28' stroke-width='0.75'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #e3d0b3 0%, #f1e4d0 28%, #ede0cb 82%, #e4d1b5 100%);
+  background-size: 320px 64px, 100% 100%;
+  box-shadow:
+    inset 0 10px 14px -8px rgba(82, 48, 18, 0.24),
+    inset 10px 0 14px -10px rgba(82, 48, 18, 0.2),
+    inset -10px 0 14px -10px rgba(82, 48, 18, 0.2);
+}
+
+.dark .shelf-cabinet-back {
+  background-color: #231b14;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='64' viewBox='0 0 320 64'%3E%3Cpath d='M0 10 Q 80 7, 160 11 T 320 10' fill='none' stroke='%23D6A46D' stroke-opacity='0.07' stroke-width='1'/%3E%3Cpath d='M0 24 Q 95 28, 190 23 T 320 25' fill='none' stroke='%23000000' stroke-opacity='0.28' stroke-width='1.1'/%3E%3Cpath d='M0 39 Q 70 36, 155 41 T 320 38' fill='none' stroke='%23D6A46D' stroke-opacity='0.06' stroke-width='0.9'/%3E%3Cpath d='M0 54 Q 110 58, 220 53 T 320 55' fill='none' stroke='%23000000' stroke-opacity='0.24' stroke-width='1'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #1b140f 0%, #261d15 26%, #231b14 82%, #1a130e 100%);
+  background-size: 320px 64px, 100% 100%;
+  box-shadow:
+    inset 0 12px 16px -6px rgba(0, 0, 0, 0.6),
+    inset 12px 0 16px -10px rgba(0, 0, 0, 0.48),
+    inset -12px 0 16px -10px rgba(0, 0, 0, 0.48);
+}
+
+/* Horizontal top surface of the oak shelf board (perspective depth plane books & figurines rest on) */
+.shelf-surface-wood {
+  background-color: #d9ae7e;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='20' viewBox='0 0 260 20'%3E%3Cpath d='M0 5 Q 60 3.5, 130 5.5 T 260 5' fill='none' stroke='%237A4B22' stroke-opacity='0.18' stroke-width='0.9'/%3E%3Cpath d='M0 11 Q 75 13, 155 10.5 T 260 11.5' fill='none' stroke='%236B3F1B' stroke-opacity='0.16' stroke-width='0.85'/%3E%3Cpath d='M0 16 Q 55 15, 125 17 T 260 16' fill='none' stroke='%23FFF0D8' stroke-opacity='0.26' stroke-width='0.75'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #b88855 0%, #d2a472 28%, #dfb587 72%, #e6c196 100%);
+  background-size: 260px 20px, 100% 100%;
+  border-top: 1px solid rgba(105, 64, 26, 0.34);
+  box-shadow: inset 0 4px 6px -3px rgba(82, 48, 18, 0.28);
+}
+
+.dark .shelf-surface-wood {
+  background-color: #664627;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='20' viewBox='0 0 260 20'%3E%3Cpath d='M0 5 Q 60 3.5, 130 5.5 T 260 5' fill='none' stroke='%23291505' stroke-opacity='0.36' stroke-width='0.9'/%3E%3Cpath d='M0 11 Q 75 13, 155 10.5 T 260 11.5' fill='none' stroke='%23291505' stroke-opacity='0.3' stroke-width='0.85'/%3E%3Cpath d='M0 16 Q 55 15, 125 17 T 260 16' fill='none' stroke='%23EAC496' stroke-opacity='0.14' stroke-width='0.75'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #3c2714 0%, #5b3d20 30%, #704d2b 74%, #825b34 100%);
+  background-size: 260px 20px, 100% 100%;
+  border-top: 1px solid rgba(0, 0, 0, 0.52);
+  box-shadow: inset 0 5px 8px -3px rgba(0, 0, 0, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

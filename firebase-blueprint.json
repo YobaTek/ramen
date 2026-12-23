@@ -1,0 +1,589 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private collector profile preferences and metadata owned by a single verified user (no email/PII stored in Firestore).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner; must match document ID and request.auth.uid.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Collector display name shown in the UI.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "username": {
+          "type": "string",
+          "description": "Short collector handle.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.-]+$"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Empty string, built-in preset (/avatars/*.webp), or official HTTPS Google profile photo (*.googleusercontent.com).",
+          "maxLength": 500
+        },
+        "favoriteGenre": {
+          "type": "string",
+          "description": "User-entered favorite manga genre label.",
+          "maxLength": 100
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short collector bio.",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        },
+        "quotaDay": {
+          "type": "integer",
+          "description": "UTC calendar day encoded as YYYYMMDD (validated against server request.time) for daily write quota tracking."
+        },
+        "quotaCount": {
+          "type": "integer",
+          "description": "Count of Firestore write operations performed by this user on quotaDay (strictly capped at 300/day)."
+        },
+        "lastWriteAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the user's most recent write commit, enforcing server-side rate limiting."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "username",
+        "avatarUrl",
+        "favoriteGenre",
+        "bio",
+        "createdAt",
+        "updatedAt",
+        "quotaDay",
+        "quotaCount",
+        "lastWriteAt"
+      ]
+    },
+    "CollectionItem": {
+      "title": "CollectionItem",
+      "description": "Per-volume ownership, reading status, wishlist flag, rating, and timestamps for a collector.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "volumeId": {
+          "type": "string",
+          "description": "Catalog volume ID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "owned": {
+          "type": "boolean",
+          "description": "Whether the volume is in the user's physical collection."
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the user has read the volume."
+        },
+        "wishlist": {
+          "type": "boolean",
+          "description": "Whether the volume is in the user's wishlist (Желаемое)."
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Volume rating from 0 (unrated) to 10."
+        },
+        "readAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when the volume was read, or 0 if unset."
+        },
+        "ownedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when the volume was added to collection, or 0 if unset."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the collection entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest collection entry update."
+        }
+      },
+      "required": [
+        "uid",
+        "volumeId",
+        "owned",
+        "read",
+        "wishlist",
+        "rating",
+        "readAt",
+        "ownedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityItem": {
+      "title": "ActivityItem",
+      "description": "Immutable activity history entry recording a collection, reading, wishlist, or rating action.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "description": "Type of library action performed.",
+          "enum": [
+            "owned_add",
+            "owned_remove",
+            "read_add",
+            "read_remove",
+            "wishlist_add",
+            "wishlist_remove",
+            "rate_set"
+          ]
+        },
+        "volumeId": {
+          "type": "string",
+          "description": "Referenced catalog volume ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "volumeTitle": {
+          "type": "string",
+          "description": "Volume title snapshot at the time of the activity.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "volumeNumber": {
+          "type": "string",
+          "description": "Volume number label snapshot.",
+          "maxLength": 32
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Rating value from 0 to 10 (used for rate_set)."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client-side epoch ms used for chronological day grouping."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the activity was logged."
+        }
+      },
+      "required": [
+        "uid",
+        "type",
+        "volumeId",
+        "volumeTitle",
+        "volumeNumber",
+        "rating",
+        "createdAtMs",
+        "createdAt"
+      ]
+    },
+    "CommentItem": {
+      "title": "CommentItem",
+      "description": "Community comment attached to a manga series or oneshot thread, optionally tagged with a specific volume.",
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "description": "Deterministic ASCII thread ID (series_<hash> or oneshot_<volumeId>) matching path variable.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the comment author.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Public display name snapshot of the author (no email/PII).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "authorUsername": {
+          "type": "string",
+          "description": "Public collector handle snapshot of the author.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.-]+$"
+        },
+        "authorAvatarUrl": {
+          "type": "string",
+          "description": "Empty string, built-in preset (/avatars/*.webp), or official HTTPS Google profile photo (*.googleusercontent.com).",
+          "maxLength": 500
+        },
+        "volumeId": {
+          "type": "string",
+          "description": "Optional specific volume ID within the series (empty string for general series comments).",
+          "maxLength": 128
+        },
+        "volumeLabel": {
+          "type": "string",
+          "description": "Optional display badge for the tagged volume (e.g. 'Том 05').",
+          "maxLength": 32
+        },
+        "text": {
+          "type": "string",
+          "description": "Plain-text comment body.",
+          "minLength": 10,
+          "maxLength": 1000
+        },
+        "hasSpoiler": {
+          "type": "boolean",
+          "description": "Whether the comment text should be hidden behind a spoiler veil until clicked."
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "True if the author has edited the comment after posting."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch milliseconds for display formatting and sorting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the comment was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest comment edit."
+        }
+      },
+      "required": [
+        "threadId",
+        "uid",
+        "authorName",
+        "authorUsername",
+        "authorAvatarUrl",
+        "volumeId",
+        "volumeLabel",
+        "text",
+        "hasSpoiler",
+        "edited",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Console-managed marker document granting moderation and catalog admin permissions to a Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Marker flag indicating the account has admin privileges."
+        }
+      }
+    },
+    "CatalogVolume": {
+      "title": "CatalogVolume",
+      "description": "Admin-managed live catalog volume addition or override layered on top of the static local database.json snapshot.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Volume ID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "t": {
+          "type": "string",
+          "description": "Display title of the volume.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "series": {
+          "type": "string",
+          "description": "Series name (empty for standalone oneshots).",
+          "maxLength": 200
+        },
+        "a": {
+          "type": "array",
+          "description": "Author names (max 20 entries)."
+        },
+        "g": {
+          "type": "array",
+          "description": "Genre tags (max 25 entries)."
+        },
+        "v": {
+          "type": "string",
+          "description": "Volume number label (empty for oneshots).",
+          "maxLength": 32
+        },
+        "p": {
+          "type": "integer",
+          "description": "Page count (0..10000)."
+        },
+        "y": {
+          "type": "string",
+          "description": "Publication year string (e.g. '2026').",
+          "maxLength": 16
+        },
+        "isbn": {
+          "type": "string",
+          "description": "ISBN identifier.",
+          "maxLength": 40
+        },
+        "pub": {
+          "type": "string",
+          "description": "Publisher name.",
+          "maxLength": 120
+        },
+        "c": {
+          "type": "string",
+          "description": "Cover URL (HTTP/HTTPS, root-relative /covers/..., or covers/... relative asset path).",
+          "maxLength": 600
+        },
+        "desc": {
+          "type": "string",
+          "description": "Volume synopsis / description.",
+          "maxLength": 4000
+        },
+        "type": {
+          "type": "string",
+          "description": "Format type (e.g. 'Манга', 'Ранобэ', 'Манхва', 'Артбук').",
+          "maxLength": 60
+        },
+        "ageRating": {
+          "type": "string",
+          "description": "Age rating label (e.g. '16+', '18+').",
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "description": "Series publication status (e.g. 'Выпускается', 'Завершена').",
+          "maxLength": 60
+        },
+        "oneshot": {
+          "type": "boolean",
+          "description": "True if the volume is a standalone oneshot."
+        },
+        "binding": {
+          "type": "string",
+          "description": "Binding type (e.g. 'Твёрдый переплёт', 'Мягкий переплёт').",
+          "maxLength": 80
+        },
+        "ozonUrl": {
+          "type": "string",
+          "description": "Optional HTTP(S) link to Ozon.",
+          "maxLength": 500
+        },
+        "wbUrl": {
+          "type": "string",
+          "description": "Optional HTTP(S) link to Wildberries.",
+          "maxLength": 500
+        },
+        "chitaiUrl": {
+          "type": "string",
+          "description": "Optional HTTP(S) link to Chitai-Gorod.",
+          "maxLength": 500
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "Soft-delete tombstone flag hiding an existing static catalog volume."
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Must be true for verified users to read via list queries."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin who last wrote this record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the catalog volume entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "series",
+        "a",
+        "g",
+        "v",
+        "p",
+        "y",
+        "isbn",
+        "pub",
+        "c",
+        "desc",
+        "type",
+        "ageRating",
+        "status",
+        "oneshot",
+        "binding",
+        "ozonUrl",
+        "wbUrl",
+        "chitaiUrl",
+        "deleted",
+        "isPublished",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CatalogSeries": {
+      "title": "CatalogSeries",
+      "description": "Admin-managed live series metadata override (status, description, medal) layered on top of local series.json.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Deterministic series ID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Canonical series name.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "description": "Series publication status.",
+          "maxLength": 60
+        },
+        "desc": {
+          "type": "string",
+          "description": "Series overview description.",
+          "maxLength": 4000
+        },
+        "medal": {
+          "type": "string",
+          "description": "Optional medal asset path or HTTPS URL.",
+          "maxLength": 500
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Must be true for verified users to read via list queries."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin who last wrote this record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the series override was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "status",
+        "desc",
+        "medal",
+        "isPublished",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private collector profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/collection/{volumeId}": {
+      "schema": {
+        "$ref": "#/entities/CollectionItem"
+      },
+      "description": "User-owned manga volume collection, reading, wishlist, and rating state."
+    },
+    "/users/{userId}/activities/{activityId}": {
+      "schema": {
+        "$ref": "#/entities/ActivityItem"
+      },
+      "description": "User-owned append-only activity log for collection and reading actions."
+    },
+    "/commentThreads/{threadId}/comments/{commentId}": {
+      "schema": {
+        "$ref": "#/entities/CommentItem"
+      },
+      "description": "Verified-user comments scoped to a series or oneshot thread (optionally tagged to a specific volume)."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRole"
+      },
+      "description": "Console-managed admin role markers keyed by Firebase Auth UID (self-get only; all client writes denied)."
+    },
+    "/catalogVolumes/{volumeId}": {
+      "schema": {
+        "$ref": "#/entities/CatalogVolume"
+      },
+      "description": "Admin-managed live catalog volume additions and overrides merged on top of static database.json."
+    },
+    "/catalogSeries/{seriesId}": {
+      "schema": {
+        "$ref": "#/entities/CatalogSeries"
+      },
+      "description": "Admin-managed live series metadata overrides merged on top of static series.json."
+    }
+  }
+}

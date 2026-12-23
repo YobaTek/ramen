@@ -1,0 +1,100 @@
+name: Import covers into public/covers
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repo:
+        description: 'Source GitHub repository (owner/repo) containing covers/'
+        required: false
+        default: 'yobatek/ramen'
+        type: string
+      source_branch:
+        description: 'Branch name in source repository'
+        required: false
+        default: 'main'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-covers
+  cancel-in-progress: false
+
+jobs:
+  import-covers:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout current repository
+        uses: actions/checkout@v4
+
+      - name: Merge covers into public/covers
+        env:
+          SOURCE_REPO: ${{ inputs.source_repo || 'yobatek/ramen' }}
+          SOURCE_BRANCH: ${{ inputs.source_branch || 'main' }}
+        run: |
+          set -euo pipefail
+          mkdir -p public/covers
+
+          # 1. If root covers/ exists in this same repository, merge directly
+          if [ -d covers ]; then
+            echo "Found root covers/ in this repository; merging into public/covers/..."
+            cp -rn covers/. public/covers/
+          else
+            # 2. Check Git history of this repository first
+            git fetch --unshallow 2>/dev/null || true
+            LAST_COVERS_COMMIT=$(git log --all -n 1 --format=%H -- covers 2>/dev/null || true)
+            if [ -n "$LAST_COVERS_COMMIT" ]; then
+              echo "Restoring covers/ from Git commit ${LAST_COVERS_COMMIT}..."
+              rm -rf /tmp/ramen-covers-src
+              mkdir -p /tmp/ramen-covers-src
+              git archive "$LAST_COVERS_COMMIT" covers | tar -x -C /tmp/ramen-covers-src
+              cp -rn /tmp/ramen-covers-src/covers/. public/covers/
+              rm -rf /tmp/ramen-covers-src
+            else
+              # 3. Fallback: clone from source_repo
+              if [[ ! "$SOURCE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]; then
+                echo "Invalid source_repo format: $SOURCE_REPO"
+                exit 1
+              fi
+
+              if [[ ! "$SOURCE_BRANCH" =~ ^[a-zA-Z0-9_./-]+$ ]]; then
+                echo "Invalid source_branch format: $SOURCE_BRANCH"
+                exit 1
+              fi
+
+              SRC_DIR="/tmp/ramen-covers-src"
+              rm -rf "$SRC_DIR"
+
+              git clone --depth=1 --single-branch --branch "$SOURCE_BRANCH" --filter=blob:none --sparse \
+                "https://github.com/${SOURCE_REPO}.git" "$SRC_DIR"
+              git -C "$SRC_DIR" sparse-checkout set covers
+
+              if [ ! -d "${SRC_DIR}/covers" ]; then
+                echo "No covers/ folder found in ${SOURCE_REPO}@${SOURCE_BRANCH}"
+                exit 1
+              fi
+
+              cp -rn "${SRC_DIR}/covers/." public/covers/
+              rm -rf "$SRC_DIR"
+            fi
+          fi
+
+          COUNT=$(find public/covers -type f | wc -l)
+          echo "Total cover files in public/covers: ${COUNT}"
+
+      - name: Commit and push imported covers
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add public/covers
+          if git diff --cached --quiet; then
+            echo "No new cover files to commit."
+            exit 0
+          fi
+
+          git commit -m "chore: import catalog covers into public/covers"
+          git push

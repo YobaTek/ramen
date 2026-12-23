@@ -1,0 +1,134 @@
+name: Deploy Ramen to GitHub Pages
+
+on:
+  push:
+    branches: ['main', 'master']
+  schedule:
+    # Refresh Telegram news feed snapshot every 30 minutes
+    - cron: '*/30 * * * *'
+  workflow_run:
+    workflows: ['Import covers into public/covers']
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Prepare local covers in public/covers
+        id: covers
+        run: |
+          set -euo pipefail
+          mkdir -p public/covers
+          COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
+
+          # 1. If deploying inside existing ramen repo with root covers/, merge into public/covers
+          if [ "$COVER_COUNT" -le 100 ] && [ -d covers ]; then
+            echo "Merging root covers/ into public/covers/ (preserving existing local files)..."
+            cp -rn covers/. public/covers/
+            COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
+          fi
+
+          # 2. If a sync commit removed root covers/ from HEAD, rescue them automatically from Git history
+          if [ "$COVER_COUNT" -le 100 ]; then
+            git fetch --unshallow 2>/dev/null || true
+            LAST_COVERS_COMMIT=$(git log --all -n 1 --format=%H -- covers 2>/dev/null || true)
+            if [ -n "$LAST_COVERS_COMMIT" ]; then
+              echo "Restoring covers/ from Git commit ${LAST_COVERS_COMMIT} into public/covers/..."
+              rm -rf /tmp/ramen-history-covers
+              mkdir -p /tmp/ramen-history-covers
+              git archive "$LAST_COVERS_COMMIT" covers | tar -x -C /tmp/ramen-history-covers
+              if [ -d /tmp/ramen-history-covers/covers ]; then
+                cp -rn /tmp/ramen-history-covers/covers/. public/covers/
+              fi
+              rm -rf /tmp/ramen-history-covers
+              COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
+            fi
+          fi
+
+          echo "Prepared ${COVER_COUNT} local cover files in public/covers"
+          if [ "$COVER_COUNT" -gt 100 ]; then
+            echo "local_covers=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "local_covers=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sync Telegram news feed (@ghostshelter)
+        run: node scripts/fetch-telegram-feed.mjs
+
+      - name: Restore Mitchell cover thumbnail cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/thumbs
+          key: cover-thumbs-v1-${{ hashFiles('public/data/database.json', 'scripts/generate-cover-thumbs.mjs') }}
+          restore-keys: |
+            cover-thumbs-v1-
+
+      - name: Pre-generate Mitchell-smoothed cover thumbnails
+        env:
+          THUMBS_OUT_DIR: .cache/thumbs
+          THUMBS_CONCURRENCY: '12'
+          LOCAL_COVERS: ${{ steps.covers.outputs.local_covers }}
+        run: |
+          if [ "$LOCAL_COVERS" = "true" ]; then
+            node scripts/generate-cover-thumbs.mjs --local-only
+          else
+            node scripts/generate-cover-thumbs.mjs
+          fi
+
+      - name: Build static site for GitHub Pages
+        env:
+          VITE_STATIC_BUILD: 'true'
+          VITE_LOCAL_COVERS: ${{ steps.covers.outputs.local_covers }}
+          VITE_BASE_PATH: '${{ steps.pages.outputs.base_path }}/'
+        run: npm run build
+
+      - name: Assemble GitHub Pages output
+        run: |
+          mkdir -p dist/thumbs
+          cp -r .cache/thumbs/. dist/thumbs/
+          cp dist/index.html dist/404.html
+          touch dist/.nojekyll
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

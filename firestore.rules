@@ -1,0 +1,775 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSafeOptionalHttpUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (val == '' || val.matches('^https?://.*'));
+    }
+
+    function isSafeAvatarUrl(val) {
+      return val is string
+        && val.size() <= 500
+        && !val.matches('.*\\.\\..*')
+        && (
+          val == ''
+          || val.matches('^/avatars/(ramen|cat|kitsune|shiba|daruma|sakura)\\.webp$')
+          || val.matches('^https://[a-zA-Z0-9-]+\\.googleusercontent\\.com/[^\\s]*$')
+        );
+    }
+
+    function isSafeCoverRef(val) {
+      return val is string
+        && val.size() <= 600
+        && !val.matches('.*\\.\\..*')
+        && (
+          val == ''
+          || val.matches('^https?://.*')
+          || val.matches('^/[a-zA-Z0-9_./-]+$')
+          || val.matches('^covers/[a-zA-Z0-9_./-]+$')
+        );
+    }
+
+    function isSafeMedalRef(val) {
+      return val is string
+        && val.size() <= 500
+        && !val.matches('.*\\.\\..*')
+        && (
+          val == ''
+          || val.matches('^https?://.*')
+          || val.matches('^/[a-zA-Z0-9_./-]+$')
+          || val.matches('^medals/[a-zA-Z0-9_./-]+$')
+        );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Authoritative server UTC day integer (YYYYMMDD), impossible for clients to forge
+    function currentUtcDay() {
+      return request.time.year() * 10000 + request.time.month() * 100 + request.time.day();
+    }
+
+    function dailyWriteLimit() {
+      return 300;
+    }
+
+    function prevQuotaDay() {
+      return ('quotaDay' in existing()) ? existing().quotaDay : 0;
+    }
+
+    function prevQuotaCount() {
+      return ('quotaCount' in existing()) ? existing().quotaCount : 0;
+    }
+
+    function isValidQuotaIncrement() {
+      return incoming().quotaDay == currentUtcDay()
+        && incoming().lastWriteAt == request.time
+        && (
+          (prevQuotaDay() == currentUtcDay()
+            && incoming().quotaCount > prevQuotaCount()
+            && incoming().quotaCount <= dailyWriteLimit())
+          || (prevQuotaDay() != currentUtcDay()
+            && incoming().quotaCount >= 1
+            && incoming().quotaCount <= dailyWriteLimit())
+        );
+    }
+
+    function passesWriteCooldown(seconds) {
+      return !('lastWriteAt' in existing())
+        || request.time >= existing().lastWriteAt + duration.value(seconds, 's');
+    }
+
+    function isValidQuotaState(userData) {
+      return userData.quotaDay == currentUtcDay()
+        && userData.quotaCount is int
+        && userData.quotaCount >= 1
+        && userData.quotaCount <= dailyWriteLimit()
+        && userData.lastWriteAt == request.time;
+    }
+
+    // Pillar 7: Atomicity Guarantee — every write MUST pair with a valid quota tick on /users/{userId}
+    function hasAtomicQuotaCommit(userId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId))
+        && isValidQuotaState(getAfter(/databases/$(database)/documents/users/$(userId)).data);
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'username',
+          'avatarUrl',
+          'favoriteGenre',
+          'bio',
+          'createdAt',
+          'updatedAt',
+          'quotaDay',
+          'quotaCount',
+          'lastWriteAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'username',
+          'avatarUrl',
+          'favoriteGenre',
+          'bio',
+          'createdAt',
+          'updatedAt',
+          'quotaDay',
+          'quotaCount',
+          'lastWriteAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 40
+        && data.username.matches('^[a-zA-Z0-9_.-]+$')
+        && isSafeAvatarUrl(data.avatarUrl)
+        && data.favoriteGenre is string
+        && data.favoriteGenre.size() <= 100
+        && data.bio is string
+        && data.bio.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.quotaDay is int
+        && data.quotaDay >= 20240101
+        && data.quotaDay <= 21001231
+        && data.quotaCount is int
+        && data.quotaCount >= 0
+        && data.quotaCount <= dailyWriteLimit()
+        && data.lastWriteAt is timestamp;
+    }
+
+    // Pillar 5: Action-Based Update Helpers for /users/{userId}
+    function isValidQuotaTickUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+          'quotaDay',
+          'quotaCount',
+          'lastWriteAt'
+        ])
+        && incoming().updatedAt == existing().updatedAt
+        && passesWriteCooldown(1)
+        && isValidQuotaIncrement();
+    }
+
+    function isValidProfileEditUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'username',
+          'avatarUrl',
+          'favoriteGenre',
+          'bio',
+          'updatedAt',
+          'quotaDay',
+          'quotaCount',
+          'lastWriteAt'
+        ])
+        && incoming().updatedAt == request.time
+        && request.time >= existing().updatedAt + duration.value(3, 's')
+        && passesWriteCooldown(1)
+        && isValidQuotaIncrement();
+    }
+
+    function isValidCollectionItem(data, userId, volumeId) {
+      return data.keys().hasAll([
+          'uid',
+          'volumeId',
+          'owned',
+          'read',
+          'wishlist',
+          'rating',
+          'readAt',
+          'ownedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'volumeId',
+          'owned',
+          'read',
+          'wishlist',
+          'rating',
+          'readAt',
+          'ownedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.volumeId is string
+        && data.volumeId == volumeId
+        && isValidId(data.volumeId)
+        && data.owned is bool
+        && data.read is bool
+        && data.wishlist is bool
+        && data.rating is int
+        && data.rating >= 0
+        && data.rating <= 10
+        && data.readAt is number
+        && data.readAt >= 0
+        && data.ownedAt is number
+        && data.ownedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityType(t) {
+      return t in [
+        'owned_add',
+        'owned_remove',
+        'read_add',
+        'read_remove',
+        'wishlist_add',
+        'wishlist_remove',
+        'rate_set'
+      ];
+    }
+
+    function isValidActivityItem(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'type',
+          'volumeId',
+          'volumeTitle',
+          'volumeNumber',
+          'rating',
+          'createdAtMs',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'type',
+          'volumeId',
+          'volumeTitle',
+          'volumeNumber',
+          'rating',
+          'createdAtMs',
+          'createdAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.type is string
+        && isValidActivityType(data.type)
+        && data.volumeId is string
+        && isValidId(data.volumeId)
+        && data.volumeTitle is string
+        && data.volumeTitle.size() >= 1
+        && data.volumeTitle.size() <= 200
+        && data.volumeNumber is string
+        && data.volumeNumber.size() <= 32
+        && data.rating is int
+        && data.rating >= 0
+        && data.rating <= 10
+        && data.createdAtMs is number
+        && data.createdAtMs >= 0
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommentItem(data, threadId) {
+      return data.keys().hasAll([
+          'threadId',
+          'uid',
+          'authorName',
+          'authorUsername',
+          'authorAvatarUrl',
+          'volumeId',
+          'volumeLabel',
+          'text',
+          'hasSpoiler',
+          'edited',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'threadId',
+          'uid',
+          'authorName',
+          'authorUsername',
+          'authorAvatarUrl',
+          'volumeId',
+          'volumeLabel',
+          'text',
+          'hasSpoiler',
+          'edited',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.threadId is string
+        && data.threadId == threadId
+        && isValidId(data.threadId)
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && data.authorUsername is string
+        && data.authorUsername.size() >= 1
+        && data.authorUsername.size() <= 40
+        && data.authorUsername.matches('^[a-zA-Z0-9_.-]+$')
+        && isSafeAvatarUrl(data.authorAvatarUrl)
+        && data.volumeId is string
+        && data.volumeId.size() <= 128
+        && (data.volumeId == '' || isValidId(data.volumeId))
+        && data.volumeLabel is string
+        && data.volumeLabel.size() <= 32
+        && data.text is string
+        && data.text.size() >= 10
+        && data.text.trim().size() >= 10
+        && data.text.size() <= 1000
+        && data.hasSpoiler is bool
+        && data.edited is bool
+        && data.createdAtMs is number
+        && data.createdAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogVolume(data, volumeId) {
+      return data.keys().hasAll([
+          'id',
+          't',
+          'series',
+          'a',
+          'g',
+          'v',
+          'p',
+          'y',
+          'isbn',
+          'pub',
+          'c',
+          'desc',
+          'type',
+          'ageRating',
+          'status',
+          'oneshot',
+          'binding',
+          'ozonUrl',
+          'wbUrl',
+          'chitaiUrl',
+          'deleted',
+          'isPublished',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          't',
+          'series',
+          'a',
+          'g',
+          'v',
+          'p',
+          'y',
+          'isbn',
+          'pub',
+          'c',
+          'desc',
+          'type',
+          'ageRating',
+          'status',
+          'oneshot',
+          'binding',
+          'ozonUrl',
+          'wbUrl',
+          'chitaiUrl',
+          'deleted',
+          'isPublished',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == volumeId
+        && isValidId(data.id)
+        && data.t is string
+        && data.t.size() >= 1
+        && data.t.size() <= 200
+        && data.series is string
+        && data.series.size() <= 200
+        && data.a is list
+        && data.a.size() <= 20
+        && (data.a.size() == 0 || (data.a[0] is string && data.a[0].size() <= 120))
+        && data.g is list
+        && data.g.size() <= 25
+        && (data.g.size() == 0 || (data.g[0] is string && data.g[0].size() <= 80))
+        && data.v is string
+        && data.v.size() <= 32
+        && data.p is int
+        && data.p >= 0
+        && data.p <= 10000
+        && data.y is string
+        && data.y.size() <= 16
+        && data.isbn is string
+        && data.isbn.size() <= 40
+        && data.pub is string
+        && data.pub.size() <= 120
+        && isSafeCoverRef(data.c)
+        && data.desc is string
+        && data.desc.size() <= 4000
+        && data.type is string
+        && data.type.size() <= 60
+        && data.ageRating is string
+        && data.ageRating.size() <= 16
+        && data.status is string
+        && data.status.size() <= 60
+        && data.oneshot is bool
+        && data.binding is string
+        && data.binding.size() <= 80
+        && isSafeOptionalHttpUrl(data.ozonUrl, 500)
+        && isSafeOptionalHttpUrl(data.wbUrl, 500)
+        && isSafeOptionalHttpUrl(data.chitaiUrl, 500)
+        && data.deleted is bool
+        && data.isPublished is bool
+        && data.updatedBy is string
+        && data.updatedBy == request.auth.uid
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogSeries(data, seriesId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'status',
+          'desc',
+          'medal',
+          'isPublished',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'status',
+          'desc',
+          'medal',
+          'isPublished',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == seriesId
+        && isValidId(data.id)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 200
+        && data.status is string
+        && data.status.size() <= 60
+        && data.desc is string
+        && data.desc.size() <= 4000
+        && isSafeMedalRef(data.medal)
+        && data.isPublished is bool
+        && data.updatedBy is string
+        && data.updatedBy == request.auth.uid
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastWriteAt == request.time
+        && incoming().quotaDay == currentUtcDay()
+        && incoming().quotaCount == 0;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (isValidQuotaTickUpdate() || isValidProfileEditUpdate());
+
+      // Disallow deleting profile doc to prevent daily quota reset bypass
+      allow delete: if false;
+
+      // --- Subcollection: /users/{userId}/collection/{volumeId} ---
+      match /collection/{volumeId} {
+        allow get: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(volumeId)
+          && isOwner(userId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(userId)
+          && isOwner(userId)
+          && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(volumeId)
+          && isOwner(userId)
+          && isValidCollectionItem(incoming(), userId, volumeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasAtomicQuotaCommit(userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(volumeId)
+          && isOwner(userId)
+          && isValidCollectionItem(incoming(), userId, volumeId)
+          && incoming().uid == existing().uid
+          && incoming().volumeId == existing().volumeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && request.time >= existing().updatedAt + duration.value(1, 's')
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'owned',
+            'read',
+            'wishlist',
+            'rating',
+            'readAt',
+            'ownedAt',
+            'updatedAt'
+          ])
+          && hasAtomicQuotaCommit(userId);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(volumeId)
+          && isOwner(userId)
+          && hasAtomicQuotaCommit(userId);
+      }
+
+      // --- Subcollection: /users/{userId}/activities/{activityId} ---
+      match /activities/{activityId} {
+        allow get: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(activityId)
+          && isOwner(userId);
+
+        allow list: if isVerifiedUser()
+          && isValidId(userId)
+          && isOwner(userId)
+          && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(activityId)
+          && isOwner(userId)
+          && isValidActivityItem(incoming(), userId)
+          && incoming().createdAt == request.time
+          && hasAtomicQuotaCommit(userId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(activityId)
+          && isOwner(userId)
+          && hasAtomicQuotaCommit(userId);
+      }
+    }
+
+    // --- Collection: /commentThreads/{threadId}/comments/{commentId} ---
+    match /commentThreads/{threadId}/comments/{commentId} {
+      allow get: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidId(commentId)
+        && resource.data.threadId == threadId;
+
+      allow list: if isVerifiedUser()
+        && isValidId(threadId)
+        && resource.data.threadId == threadId;
+
+      allow create: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidId(commentId)
+        && isValidCommentItem(incoming(), threadId)
+        && incoming().edited == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasAtomicQuotaCommit(request.auth.uid);
+
+      allow update: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidId(commentId)
+        && isValidCommentItem(incoming(), threadId)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().threadId == existing().threadId
+        && incoming().volumeId == existing().volumeId
+        && incoming().volumeLabel == existing().volumeLabel
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAt == existing().createdAt
+        && incoming().edited == true
+        && incoming().updatedAt == request.time
+        && request.time >= existing().updatedAt + duration.value(3, 's')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'text',
+          'hasSpoiler',
+          'edited',
+          'updatedAt'
+        ])
+        && hasAtomicQuotaCommit(request.auth.uid);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidId(commentId)
+        && (existing().uid == request.auth.uid || isAdmin())
+        && hasAtomicQuotaCommit(request.auth.uid);
+    }
+
+    // --- Collection: /catalogVolumes/{volumeId} (Live Admin Additions & Overrides) ---
+    match /catalogVolumes/{volumeId} {
+      allow get: if isVerifiedUser()
+        && isValidId(volumeId)
+        && (resource.data.isPublished == true || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && resource.data.isPublished == true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(volumeId)
+        && isValidCatalogVolume(incoming(), volumeId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(volumeId)
+        && isValidCatalogVolume(incoming(), volumeId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          't',
+          'series',
+          'a',
+          'g',
+          'v',
+          'p',
+          'y',
+          'isbn',
+          'pub',
+          'c',
+          'desc',
+          'type',
+          'ageRating',
+          'status',
+          'oneshot',
+          'binding',
+          'ozonUrl',
+          'wbUrl',
+          'chitaiUrl',
+          'deleted',
+          'isPublished',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isVerifiedUser()
+        && isValidId(volumeId)
+        && isAdmin();
+    }
+
+    // --- Collection: /catalogSeries/{seriesId} (Live Admin Series Metadata Overrides) ---
+    match /catalogSeries/{seriesId} {
+      allow get: if isVerifiedUser()
+        && isValidId(seriesId)
+        && (resource.data.isPublished == true || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && resource.data.isPublished == true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(seriesId)
+        && isValidCatalogSeries(incoming(), seriesId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(seriesId)
+        && isValidCatalogSeries(incoming(), seriesId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'status',
+          'desc',
+          'medal',
+          'isPublished',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isVerifiedUser()
+        && isValidId(seriesId)
+        && isAdmin();
+    }
+
+    // --- Collection: /admins/{userId} (Console-managed only; zero client writes) ---
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+  }
+}
