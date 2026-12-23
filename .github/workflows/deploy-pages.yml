@@ -7,7 +7,7 @@ on:
     # Refresh Telegram news feed snapshot every 30 minutes
     - cron: '*/30 * * * *'
   workflow_run:
-    workflows: ['Import covers into covers-archive']
+    workflows: ['Move covers into public/covers']
     types: [completed]
   workflow_dispatch:
 
