@@ -7,7 +7,7 @@ on:
     # Refresh Telegram news feed snapshot every 30 minutes
     - cron: '*/30 * * * *'
   workflow_run:
-    workflows: ['Import covers into public/covers']
+    workflows: ['Import covers into covers-archive']
     types: [completed]
   workflow_dispatch:
 
@@ -40,9 +40,9 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --legacy-peer-deps
           else
-            npm install
+            npm install --legacy-peer-deps
           fi
 
       - name: Configure GitHub Pages
@@ -56,14 +56,28 @@ jobs:
           mkdir -p public/covers
           COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
 
-          # 1. If deploying inside existing ramen repo with root covers/, merge into public/covers
+          # 1. Merge legacy covers from dedicated `covers-archive` branch (files in `main` always take priority)
+          if [ "$COVER_COUNT" -le 100 ] && git ls-remote --exit-code --heads origin covers-archive >/dev/null 2>&1; then
+            echo "Merging covers from origin/covers-archive into public/covers/..."
+            git fetch --depth=1 origin covers-archive
+            rm -rf /tmp/ramen-archive-covers
+            mkdir -p /tmp/ramen-archive-covers
+            git archive FETCH_HEAD covers | tar -x -C /tmp/ramen-archive-covers
+            if [ -d /tmp/ramen-archive-covers/covers ]; then
+              cp -rn /tmp/ramen-archive-covers/covers/. public/covers/
+            fi
+            rm -rf /tmp/ramen-archive-covers
+            COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
+          fi
+
+          # 2. If deploying inside a repo with root covers/, merge into public/covers
           if [ "$COVER_COUNT" -le 100 ] && [ -d covers ]; then
             echo "Merging root covers/ into public/covers/ (preserving existing local files)..."
             cp -rn covers/. public/covers/
             COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
           fi
 
-          # 2. If a sync commit removed root covers/ from HEAD, rescue them automatically from Git history
+          # 3. Fallback: check Git history if root covers/ existed earlier
           if [ "$COVER_COUNT" -le 100 ]; then
             git fetch --unshallow 2>/dev/null || true
             LAST_COVERS_COMMIT=$(git log --all -n 1 --format=%H -- covers 2>/dev/null || true)
