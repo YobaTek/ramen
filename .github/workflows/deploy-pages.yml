@@ -115,9 +115,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/thumbs
-          key: cover-thumbs-v1-${{ hashFiles('public/data/database.json', 'scripts/generate-cover-thumbs.mjs') }}
+          key: cover-thumbs-v2-${{ hashFiles('public/data/database.json', 'scripts/generate-cover-thumbs.mjs') }}
           restore-keys: |
-            cover-thumbs-v1-
+            cover-thumbs-v2-
 
       - name: Pre-generate Mitchell-smoothed cover thumbnails
         env:
