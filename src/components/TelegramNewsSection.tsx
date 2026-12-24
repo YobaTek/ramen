@@ -18,7 +18,16 @@ import { isSafeHttpUrl, withBaseUrl } from '../utils/manga';
 const IS_STATIC_BUILD = import.meta.env.VITE_STATIC_BUILD === 'true';
 
 function isSafeTelegramPhotoUrl(raw?: string | null): string {
-  const safe = isSafeHttpUrl(raw);
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (
+    /^\/telegram-media\/[a-z0-9_-]+\/[a-z0-9_-]+\.(?:webp|jpg|jpeg|png)$/i.test(
+      trimmed
+    )
+  ) {
+    return withBaseUrl(trimmed);
+  }
+  const safe = isSafeHttpUrl(trimmed);
   if (!safe) return '';
   try {
     const parsed = new URL(safe);

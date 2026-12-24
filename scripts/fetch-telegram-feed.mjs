@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as cheerio from 'cheerio';
+import sharp from 'sharp';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -9,8 +10,10 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 
 const ALLOWED_CHANNELS = new Set(['ghostshelter']);
 const MAX_TELEGRAM_HTML_BYTES = 2 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
 const CHANNEL = (process.env.TELEGRAM_CHANNEL || 'ghostshelter').trim().replace(/^@+/, '').toLowerCase();
 const OUTPUT_FILE = path.join(ROOT_DIR, 'public', 'data', `telegram-${CHANNEL}.json`);
+const MEDIA_DIR = path.join(ROOT_DIR, 'public', 'telegram-media', CHANNEL);
 
 function isAllowedTelegramMediaUrl(raw) {
   try {
@@ -101,6 +104,97 @@ function normalizeTokens(tokens) {
     cleaned.pop();
   }
   return cleaned;
+}
+
+async function downloadAndSaveMedia(remoteUrl, fileBaseName) {
+  if (!isAllowedTelegramMediaUrl(remoteUrl)) return '';
+  try {
+    const res = await fetch(remoteUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return '';
+    const arrayBuf = await res.arrayBuffer();
+    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > MAX_MEDIA_BYTES) return '';
+
+    const rawBuffer = Buffer.from(arrayBuf);
+    const outFileName = `${fileBaseName}.webp`;
+    const outPath = path.join(MEDIA_DIR, outFileName);
+
+    try {
+      await sharp(rawBuffer)
+        .rotate()
+        .resize({ width: 1200, height: 1200, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 84 })
+        .toFile(outPath);
+      return `/telegram-media/${CHANNEL}/${outFileName}`;
+    } catch {
+      // Fall back to saving original JPEG if sharp cannot decode
+      const fallbackName = `${fileBaseName}.jpg`;
+      await fs.writeFile(path.join(MEDIA_DIR, fallbackName), rawBuffer);
+      return `/telegram-media/${CHANNEL}/${fallbackName}`;
+    }
+  } catch {
+    return '';
+  }
+}
+
+async function mirrorFeedMediaLocally(payload) {
+  await fs.mkdir(MEDIA_DIR, { recursive: true });
+  const keepFiles = new Set();
+  let downloaded = 0;
+  let failed = 0;
+
+  if (payload.channel?.avatarUrl) {
+    const localAvatar = await downloadAndSaveMedia(payload.channel.avatarUrl, 'avatar');
+    if (localAvatar) {
+      payload.channel.avatarUrl = localAvatar;
+      keepFiles.add(path.basename(localAvatar));
+      downloaded++;
+    } else {
+      failed++;
+    }
+  }
+
+  const tasks = [];
+  for (const post of payload.posts || []) {
+    if (!Array.isArray(post.photos) || post.photos.length === 0) continue;
+    post.photos.forEach((photoUrl, idx) => {
+      tasks.push(async () => {
+        const localPath = await downloadAndSaveMedia(photoUrl, `post-${post.postNumber}-${idx}`);
+        if (localPath) {
+          post.photos[idx] = localPath;
+          keepFiles.add(path.basename(localPath));
+          downloaded++;
+        } else {
+          failed++;
+        }
+      });
+    });
+  }
+
+  // Run downloads in small concurrent batches
+  const CONCURRENCY = 6;
+  for (let i = 0; i < tasks.length; i += CONCURRENCY) {
+    await Promise.all(tasks.slice(i, i + CONCURRENCY).map((fn) => fn()));
+  }
+
+  // Remove stale media files from older posts no longer in the feed
+  try {
+    const existing = await fs.readdir(MEDIA_DIR);
+    for (const file of existing) {
+      if (!keepFiles.has(file)) {
+        await fs.unlink(path.join(MEDIA_DIR, file)).catch(() => {});
+      }
+    }
+  } catch {
+    // ignore cleanup errors
+  }
+
+  return { downloaded, failed };
 }
 
 async function fetchTelegramSnapshot(channel) {
@@ -219,10 +313,11 @@ async function fetchTelegramSnapshot(channel) {
 async function main() {
   try {
     const payload = await fetchTelegramSnapshot(CHANNEL);
+    const mediaStats = await mirrorFeedMediaLocally(payload);
     await fs.mkdir(path.dirname(OUTPUT_FILE), { recursive: true });
     await fs.writeFile(OUTPUT_FILE, JSON.stringify(payload, null, 2) + '\n', 'utf8');
     console.log(
-      `[telegram-sync] Saved ${payload.posts.length} posts from @${CHANNEL} -> ${path.relative(ROOT_DIR, OUTPUT_FILE)}`
+      `[telegram-sync] Saved ${payload.posts.length} posts (${mediaStats.downloaded} local images, ${mediaStats.failed} fallback) from @${CHANNEL} -> ${path.relative(ROOT_DIR, OUTPUT_FILE)}`
     );
   } catch (err) {
     try {
