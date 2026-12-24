@@ -10,6 +10,26 @@ jobs:
         with:
           fetch-depth: 0
       - run: |
-          git push --force origin 2fb794c:refs/heads/covers-archive
-          git reset --hard 812c829
-          git push --force origin main
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          rm -rf /tmp/ramen-all-covers
+          mkdir -p /tmp/ramen-all-covers
+          cp -r public/covers /tmp/ramen-all-covers/covers
+
+          git checkout --orphan covers-archive
+          git rm -rf --quiet --ignore-unmatch .
+          git clean -fdx --quiet
+          cp -r /tmp/ramen-all-covers/covers ./covers
+          rm -rf /tmp/ramen-all-covers
+          git add covers
+          git commit -m "chore: archive legacy covers"
+          git push --force origin covers-archive
+
+          git checkout -f main
+          git rm -rf --quiet public/covers
+          git checkout 812c829 -- public/covers
+          git add public/covers
+          git commit -m "chore: keep main lightweight (legacy covers in covers-archive)"
+          git push origin main
