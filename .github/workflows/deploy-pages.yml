@@ -7,7 +7,7 @@ on:
     # Refresh Telegram news feed snapshot every 30 minutes
     - cron: '*/30 * * * *'
   workflow_run:
-    workflows: ['Move covers into public/covers']
+    workflows: ['Import covers into covers-archive']
     types: [completed]
   workflow_dispatch:
 
@@ -56,42 +56,49 @@ jobs:
           mkdir -p public/covers
           COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
 
-          # 1. Merge legacy covers from dedicated `covers-archive` branch (files in `main` always take priority)
+          # 1. If an AI Studio sync commit omitted the legacy covers from public/covers in HEAD,
+          #    automatically rescue them from the most recent Git commit that had >100 files in public/covers
+          if [ "$COVER_COUNT" -le 100 ]; then
+            git fetch --unshallow 2>/dev/null || true
+            for COMMIT in $(git rev-list --max-count=40 HEAD 2>/dev/null || true); do
+              HIST_COUNT=$(git ls-tree -r --name-only "$COMMIT" public/covers 2>/dev/null | wc -l)
+              if [ "$HIST_COUNT" -gt 100 ]; then
+                echo "Restoring ${HIST_COUNT} legacy covers from Git commit ${COMMIT} (preserving newer files in HEAD)..."
+                rm -rf /tmp/ramen-history-pub-covers
+                mkdir -p /tmp/ramen-history-pub-covers
+                git archive "$COMMIT" public/covers | tar -x -C /tmp/ramen-history-pub-covers
+                if [ -d /tmp/ramen-history-pub-covers/public/covers ]; then
+                  cp -rn /tmp/ramen-history-pub-covers/public/covers/. public/covers/
+                fi
+                rm -rf /tmp/ramen-history-pub-covers
+                COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
+                break
+              fi
+            done
+          fi
+
+          # 2. Merge legacy covers from `covers-archive` branch (supports both public/covers and covers layouts)
           if [ "$COVER_COUNT" -le 100 ] && git ls-remote --exit-code --heads origin covers-archive >/dev/null 2>&1; then
             echo "Merging covers from origin/covers-archive into public/covers/..."
             git fetch --depth=1 origin covers-archive
             rm -rf /tmp/ramen-archive-covers
             mkdir -p /tmp/ramen-archive-covers
-            git archive FETCH_HEAD covers | tar -x -C /tmp/ramen-archive-covers
-            if [ -d /tmp/ramen-archive-covers/covers ]; then
+            if git ls-tree --name-only FETCH_HEAD public/covers | grep -q .; then
+              git archive FETCH_HEAD public/covers | tar -x -C /tmp/ramen-archive-covers
+              cp -rn /tmp/ramen-archive-covers/public/covers/. public/covers/
+            elif git ls-tree --name-only FETCH_HEAD covers | grep -q .; then
+              git archive FETCH_HEAD covers | tar -x -C /tmp/ramen-archive-covers
               cp -rn /tmp/ramen-archive-covers/covers/. public/covers/
             fi
             rm -rf /tmp/ramen-archive-covers
             COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
           fi
 
-          # 2. If deploying inside a repo with root covers/, merge into public/covers
+          # 3. Fallback: if deploying inside a repo with root covers/, merge into public/covers
           if [ "$COVER_COUNT" -le 100 ] && [ -d covers ]; then
             echo "Merging root covers/ into public/covers/ (preserving existing local files)..."
             cp -rn covers/. public/covers/
             COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
-          fi
-
-          # 3. Fallback: check Git history if root covers/ existed earlier
-          if [ "$COVER_COUNT" -le 100 ]; then
-            git fetch --unshallow 2>/dev/null || true
-            LAST_COVERS_COMMIT=$(git log --all -n 1 --format=%H -- covers 2>/dev/null || true)
-            if [ -n "$LAST_COVERS_COMMIT" ]; then
-              echo "Restoring covers/ from Git commit ${LAST_COVERS_COMMIT} into public/covers/..."
-              rm -rf /tmp/ramen-history-covers
-              mkdir -p /tmp/ramen-history-covers
-              git archive "$LAST_COVERS_COMMIT" covers | tar -x -C /tmp/ramen-history-covers
-              if [ -d /tmp/ramen-history-covers/covers ]; then
-                cp -rn /tmp/ramen-history-covers/covers/. public/covers/
-              fi
-              rm -rf /tmp/ramen-history-covers
-              COVER_COUNT=$(find public/covers -type f 2>/dev/null | wc -l)
-            fi
           fi
 
           echo "Prepared ${COVER_COUNT} local cover files in public/covers"

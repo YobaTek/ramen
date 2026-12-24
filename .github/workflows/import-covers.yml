@@ -1,35 +1,78 @@
-name: Archive covers and lighten main
-on: workflow_dispatch
+name: Import covers into covers-archive
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repo:
+        description: 'Source GitHub repository (owner/repo) containing covers/'
+        required: false
+        default: 'yobatek/ramen-old'
+        type: string
+      source_branch:
+        description: 'Branch name in source repository'
+        required: false
+        default: 'main'
+        type: string
+
 permissions:
   contents: write
-jobs:
-  fix:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          rm -rf /tmp/ramen-all-covers
-          mkdir -p /tmp/ramen-all-covers
-          cp -r public/covers /tmp/ramen-all-covers/covers
+concurrency:
+  group: import-covers
+  cancel-in-progress: false
+
+jobs:
+  import-covers:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Store legacy covers in covers-archive branch (keeps main lightweight for AI Studio)
+        env:
+          SOURCE_REPO: ${{ inputs.source_repo || 'yobatek/ramen-old' }}
+          SOURCE_BRANCH: ${{ inputs.source_branch || 'main' }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$SOURCE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]; then
+            echo "Invalid source_repo format: $SOURCE_REPO"
+            exit 1
+          fi
+          if [[ ! "$SOURCE_BRANCH" =~ ^[a-zA-Z0-9_./-]+$ ]]; then
+            echo "Invalid source_branch format: $SOURCE_BRANCH"
+            exit 1
+          fi
+
+          SRC_DIR="/tmp/ramen-covers-src"
+          rm -rf "$SRC_DIR"
+          git clone --depth=1 --single-branch --branch "$SOURCE_BRANCH" --filter=blob:none --sparse \
+            "https://github.com/${SOURCE_REPO}.git" "$SRC_DIR"
+          git -C "$SRC_DIR" sparse-checkout set covers public/covers
+
+          if [ -d "${SRC_DIR}/public/covers" ]; then
+            COVERS_SRC="${SRC_DIR}/public/covers"
+          elif [ -d "${SRC_DIR}/covers" ]; then
+            COVERS_SRC="${SRC_DIR}/covers"
+          else
+            echo "No covers folder found in ${SOURCE_REPO}@${SOURCE_BRANCH}"
+            exit 1
+          fi
+
+          COUNT=$(find "$COVERS_SRC" -type f | wc -l)
+          echo "Archiving ${COUNT} covers into covers-archive branch..."
 
           git checkout --orphan covers-archive
           git rm -rf --quiet --ignore-unmatch .
           git clean -fdx --quiet
-          cp -r /tmp/ramen-all-covers/covers ./covers
-          rm -rf /tmp/ramen-all-covers
-          git add covers
-          git commit -m "chore: archive legacy covers"
-          git push --force origin covers-archive
 
-          git checkout -f main
-          git rm -rf --quiet public/covers
-          git checkout 812c829 -- public/covers
+          mkdir -p public
+          cp -r "$COVERS_SRC" ./public/covers
+          rm -rf "$SRC_DIR"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add public/covers
-          git commit -m "chore: keep main lightweight (legacy covers in covers-archive)"
-          git push origin main
+          git commit -m "chore: store legacy catalog covers in covers-archive (${COUNT} files)"
+          git push --force origin covers-archive

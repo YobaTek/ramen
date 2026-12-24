@@ -20,9 +20,8 @@ import type {
   ToastItem,
 } from '../types';
 import {
-  buildSeriesDocId,
+  generateCatalogId,
   sanitizeCoverRef,
-  slugifyCatalogId,
   type CloudCatalogSeriesRecord,
   type CloudCatalogVolumeRecord,
 } from '../services/catalogAdmin';
@@ -89,9 +88,9 @@ interface VolumeFormState {
   chitaiUrl: string;
 }
 
-function createEmptyVolumeForm(): VolumeFormState {
+function createEmptyVolumeForm(initialId = ''): VolumeFormState {
   return {
-    id: '',
+    id: initialId,
     idTouched: false,
     isEditingExisting: false,
     t: '',
@@ -205,6 +204,24 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
     return [...set].sort((a, b) => a.localeCompare(b, 'ru'));
   }, [publishersDb, volumes]);
 
+  const allExistingVolumeIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const v of volumes) set.add(v.id);
+    for (const cv of cloudVolumes) set.add(cv.id);
+    return set;
+  }, [volumes, cloudVolumes]);
+
+  const allExistingSeriesIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of seriesDb) {
+      if (s.id) set.add(s.id);
+    }
+    for (const cs of cloudSeries) {
+      if (cs.id) set.add(cs.id);
+    }
+    return set;
+  }, [seriesDb, cloudSeries]);
+
   const applySeriesPresetToVolume = (seriesName: string) => {
     const normalized = seriesName.trim().toLowerCase();
     const matchedGroup = seriesGroups.find(
@@ -221,12 +238,10 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
     const sample = matchedGroup.volumes[matchedGroup.volumes.length - 1] || matchedGroup.leadVolume;
 
     setVolForm((prev) => {
-      const nextId = prev.isEditingExisting
-        ? prev.id
-        : slugifyCatalogId(`${matchedGroup.name}-${nextVol}`, 'vol');
+      const nextId = prev.id || generateCatalogId(allExistingVolumeIds);
       return {
         ...prev,
-        id: prev.idTouched ? prev.id : nextId,
+        id: nextId,
         t: matchedGroup.name,
         series: matchedGroup.name,
         oneshot: false,
@@ -249,7 +264,16 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
     const normalized = name.trim().toLowerCase();
     const fromDb = seriesDb.find((s) => (s.name || '').trim().toLowerCase() === normalized);
     const fromGroup = seriesGroups.find((g) => g.name.trim().toLowerCase() === normalized);
-    setSeriesIdInput(fromDb?.id || fromGroup?.id || (name.trim() ? buildSeriesDocId(name) : ''));
+    const existingId = fromDb?.id || fromGroup?.id;
+    setSeriesIdInput((prev) => {
+      if (existingId) return existingId;
+      if (!name.trim()) return '';
+      // Keep an already generated 8-char ID while typing a new series name
+      if (/^[a-z0-9]{8}$/.test(prev) && !allExistingSeriesIds.has(prev)) {
+        return prev;
+      }
+      return generateCatalogId(allExistingSeriesIds);
+    });
     setSeriesStatusInput(fromDb?.status || fromGroup?.status || 'Выпускается');
     setSeriesDescInput(fromDb?.desc || fromGroup?.desc || '');
     setSeriesMedalInput(fromDb?.medal || fromGroup?.medal || '');
@@ -266,7 +290,7 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
       if (initialMode.volume) {
         setVolForm(volumeToForm(initialMode.volume));
       } else {
-        setVolForm(createEmptyVolumeForm());
+        setVolForm(createEmptyVolumeForm(generateCatalogId(allExistingVolumeIds)));
         if (initialMode.presetSeriesName) {
           applySeriesPresetToVolume(initialMode.presetSeriesName);
         }
@@ -304,11 +328,8 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
   const handleTitleOrSeriesChange = (patch: Partial<VolumeFormState>) => {
     setVolForm((prev) => {
       const next = { ...prev, ...patch };
-      if (!next.idTouched && !next.isEditingExisting) {
-        const base = next.oneshot
-          ? next.t
-          : `${next.series || next.t}${next.v ? `-${next.v}` : ''}`;
-        next.id = base.trim() ? slugifyCatalogId(base, 'vol') : '';
+      if (!next.id && !next.idTouched && !next.isEditingExisting) {
+        next.id = generateCatalogId(allExistingVolumeIds);
       }
       return next;
     });
@@ -325,11 +346,7 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
     }
 
     const generatedId =
-      volForm.id.trim() ||
-      slugifyCatalogId(
-        volForm.oneshot ? title : `${volForm.series.trim() || title}-${volForm.v.trim()}`,
-        'vol'
-      );
+      volForm.id.trim() || generateCatalogId(allExistingVolumeIds);
 
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(generatedId)) {
       setFormError('ID может содержать только латинские буквы, цифры, «-» и «_».');
@@ -407,7 +424,7 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
     const id =
       seriesIdInput.trim() && /^[a-zA-Z0-9_-]{1,128}$/.test(seriesIdInput.trim())
         ? seriesIdInput.trim()
-        : buildSeriesDocId(name);
+        : generateCatalogId(allExistingSeriesIds);
 
     setSaving(true);
     try {
@@ -899,7 +916,7 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
                   </div>
 
                   <div>
-                    <label className={labelCls}>ID тома (латиница)</label>
+                    <label className={labelCls}>ID тома (8 символов)</label>
                     <input
                       type="text"
                       maxLength={128}
@@ -912,7 +929,7 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
                           idTouched: true,
                         }))
                       }
-                      placeholder="auto-slug"
+                      placeholder="1910krth"
                       className={`${inputCls} font-mono text-xs disabled:opacity-60`}
                     />
                   </div>
@@ -981,13 +998,13 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className={labelCls}>ID документа серии</label>
+                  <label className={labelCls}>ID документа серии (8 символов)</label>
                   <input
                     type="text"
                     maxLength={128}
                     value={seriesIdInput}
                     onChange={(e) => setSeriesIdInput(e.target.value)}
-                    placeholder="series_..."
+                    placeholder="181fg9sk"
                     className={`${inputCls} font-mono text-xs`}
                   />
                 </div>

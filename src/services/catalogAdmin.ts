@@ -56,36 +56,32 @@ export function clearCatalogAdminCache(): void {
   adminInFlight.clear();
 }
 
-const CYRILLIC_MAP: Record<string, string> = {
-  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z',
-  и: 'i', й: 'j', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r',
-  с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'shch',
-  ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
-};
+// 8-character base-36 millisecond-offset IDs matching legacy catalog format (e.g. 17ulrg2q .. 1910krth)
+const RAMEN_ID_EPOCH_MS = Date.UTC(2023, 0, 1);
+const MIN_BASE36_8_CHAR = parseInt('10000000', 36);
+const MAX_BASE36_8_CHAR = parseInt('zzzzzzzz', 36);
+let lastGeneratedCatalogCounter = 0;
 
-export function slugifyCatalogId(raw: string, fallbackPrefix = 'vol'): string {
-  const lower = String(raw || '').trim().toLowerCase();
-  let out = '';
-  for (const ch of lower) {
-    if (ch in CYRILLIC_MAP) {
-      out += CYRILLIC_MAP[ch];
-    } else if (/[a-z0-9]/.test(ch)) {
-      out += ch;
-    } else if (/[\s_.-]/.test(ch)) {
-      out += '-';
-    }
+export function generateCatalogId(existingIds?: ReadonlySet<string>): string {
+  const nowOffset = Date.now() - RAMEN_ID_EPOCH_MS;
+  let counter = Math.max(nowOffset, MIN_BASE36_8_CHAR, lastGeneratedCatalogCounter + 1);
+  if (counter > MAX_BASE36_8_CHAR) {
+    counter = MIN_BASE36_8_CHAR + (counter % (MAX_BASE36_8_CHAR - MIN_BASE36_8_CHAR));
   }
-  const cleaned = out
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 100);
-  if (cleaned && isValidFirestoreId(cleaned)) return cleaned;
-  return `${fallbackPrefix}-${Date.now().toString(36)}`;
+  let candidate = counter.toString(36).padStart(8, '0').slice(-8);
+  while (existingIds && existingIds.has(candidate)) {
+    counter += 1;
+    candidate = counter.toString(36).padStart(8, '0').slice(-8);
+  }
+  lastGeneratedCatalogCounter = counter;
+  return candidate;
 }
 
-export function buildSeriesDocId(seriesName: string): string {
-  const slug = slugifyCatalogId(seriesName, 'series');
-  return `series_${slug}`.slice(0, 128);
+export function buildSeriesDocId(
+  _seriesName?: string,
+  existingIds?: ReadonlySet<string>
+): string {
+  return generateCatalogId(existingIds);
 }
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
@@ -177,9 +173,7 @@ export function sanitizeCatalogVolumeForFirestore(
   options?: { deleted?: boolean }
 ): SanitizedCatalogVolumePayload {
   const rawId = String(volume.id || '').trim();
-  const id = isValidFirestoreId(rawId)
-    ? rawId
-    : slugifyCatalogId(`${volume.series || volume.t}-${volume.v ?? ''}`, 'vol');
+  const id = isValidFirestoreId(rawId) ? rawId : generateCatalogId();
 
   const title = String(volume.t || '').trim().slice(0, 200);
   if (!title) {
@@ -260,7 +254,7 @@ export function sanitizeCatalogSeriesForFirestore(
     throw new Error('Укажите название серии');
   }
   const rawId = String(series.id || '').trim();
-  const id = isValidFirestoreId(rawId) ? rawId : buildSeriesDocId(name);
+  const id = isValidFirestoreId(rawId) ? rawId : generateCatalogId();
 
   return {
     id,

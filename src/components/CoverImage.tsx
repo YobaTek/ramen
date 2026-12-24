@@ -31,9 +31,8 @@ const PROXYABLE_COVER_RE = /^covers\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9._-]+)*\.(?:we
 
 function extractServerProxyCoverPath(raw?: string | null): string | null {
   if (!raw) return null;
-  const trimmed = String(raw).trim();
-  if (trimmed.startsWith('/')) return null;
-  const clean = trimmed.replace(/^\.\//, '');
+  const clean = String(raw).trim().replace(/^\/+/, '').replace(/^\.\//, '');
+  if (!clean || clean.includes('..')) return null;
   if (PROXYABLE_COVER_RE.test(clean)) {
     return clean;
   }
