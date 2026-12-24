@@ -1,94 +1,15 @@
-name: Move covers into public/covers
-
-on:
-  workflow_dispatch:
-    inputs:
-      source_repo:
-        description: 'Fallback source GitHub repository (owner/repo) if covers-archive branch does not exist'
-        required: false
-        default: 'yobatek/ramen'
-        type: string
-      source_branch:
-        description: 'Branch name in fallback source repository'
-        required: false
-        default: 'main'
-        type: string
-
+name: Archive covers and lighten main
+on: workflow_dispatch
 permissions:
   contents: write
-
-concurrency:
-  group: import-covers
-  cancel-in-progress: false
-
 jobs:
-  move-covers:
+  fix:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout main branch
-        uses: actions/checkout@v4
-
-      - name: Consolidate all covers into public/covers
-        env:
-          SOURCE_REPO: ${{ inputs.source_repo || 'yobatek/ramen' }}
-          SOURCE_BRANCH: ${{ inputs.source_branch || 'main' }}
-        run: |
-          set -euo pipefail
-          mkdir -p public/covers
-
-          if git ls-remote --exit-code --heads origin covers-archive >/dev/null 2>&1; then
-            echo "Moving covers from origin/covers-archive into public/covers/..."
-            git fetch --depth=1 origin covers-archive
-            rm -rf /tmp/ramen-covers-src
-            mkdir -p /tmp/ramen-covers-src
-            git archive FETCH_HEAD covers | tar -x -C /tmp/ramen-covers-src
-            if [ -d /tmp/ramen-covers-src/covers ]; then
-              cp -rn /tmp/ramen-covers-src/covers/. public/covers/
-            fi
-            rm -rf /tmp/ramen-covers-src
-          else
-            if [[ ! "$SOURCE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]; then
-              echo "Invalid source_repo format: $SOURCE_REPO"
-              exit 1
-            fi
-            if [[ ! "$SOURCE_BRANCH" =~ ^[a-zA-Z0-9_./-]+$ ]]; then
-              echo "Invalid source_branch format: $SOURCE_BRANCH"
-              exit 1
-            fi
-
-            SRC_DIR="/tmp/ramen-covers-src"
-            rm -rf "$SRC_DIR"
-            git clone --depth=1 --single-branch --branch "$SOURCE_BRANCH" --filter=blob:none --sparse \
-              "https://github.com/${SOURCE_REPO}.git" "$SRC_DIR"
-            git -C "$SRC_DIR" sparse-checkout set covers
-            if [ ! -d "${SRC_DIR}/covers" ]; then
-              echo "No covers/ folder found in ${SOURCE_REPO}@${SOURCE_BRANCH}"
-              exit 1
-            fi
-            cp -rn "${SRC_DIR}/covers/." public/covers/
-            rm -rf "$SRC_DIR"
-          fi
-
-          COUNT=$(find public/covers -type f | wc -l)
-          echo "Total cover files now in public/covers: ${COUNT}"
-
-      - name: Commit covers to main and remove temporary covers-archive branch
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add public/covers
-          if ! git diff --cached --quiet; then
-            COUNT=$(find public/covers -type f | wc -l)
-            git commit -m "chore: consolidate all covers into public/covers (${COUNT} files)"
-            git push
-          else
-            echo "public/covers already up to date."
-          fi
-
-          if git ls-remote --exit-code --heads origin covers-archive >/dev/null 2>&1; then
-            echo "Deleting temporary covers-archive branch..."
-            git push origin --delete covers-archive
-          fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          git push --force origin 2fb794c:refs/heads/covers-archive
+          git reset --hard 812c829
+          git push --force origin main
