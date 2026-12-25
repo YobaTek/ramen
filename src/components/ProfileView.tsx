@@ -1526,7 +1526,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       onClick={() => onOpenAuthor(a.name)}
                       className="flex items-center gap-2.5 rounded-xl border border-[#E4E7EC] bg-white p-2.5 text-left transition-colors hover:border-[#C5CBD6] sm:gap-3 sm:p-3 dark:border-[#232832] dark:bg-[#15181E] dark:hover:border-[#38404F]"
                     >
-                      <AvatarImage src={a.photo} name={a.name} className="h-9 w-9 sm:h-10 sm:w-10" />
+                      <AvatarImage
+                        src={a.photo}
+                        name={a.name}
+                        className="h-9 w-9 sm:h-10 sm:w-10"
+                      />
                       <div className="min-w-0">
                         <p className="truncate text-[13px] font-semibold text-[#111318] dark:text-[#F3F5F8]">
                           {a.name}

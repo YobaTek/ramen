@@ -59,8 +59,8 @@ export const AuthorsDirectoryView: React.FC<AuthorsDirectoryViewProps> = ({
     }
     return Array.from(map.values()).sort(
       (a, b) =>
-        (b.record?.photo ? 1 : 0) - (a.record?.photo ? 1 : 0) ||
         b.count - a.count ||
+        (b.record?.photo ? 1 : 0) - (a.record?.photo ? 1 : 0) ||
         a.name.localeCompare(b.name, 'ru')
     );
   }, [volumes, authorsDb]);
