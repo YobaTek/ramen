@@ -100,6 +100,21 @@ const GENRE_PALETTE = [
   '#475569',
 ];
 
+const PODIUM_RANK_STYLES = [
+  {
+    label: '№ 1 на полке',
+    className: 'font-semibold text-[#A87900] dark:text-[#F5C542]',
+  },
+  {
+    label: '№ 2 на полке',
+    className: 'font-semibold text-[#64748B] dark:text-[#CBD5E1]',
+  },
+  {
+    label: '№ 3 на полке',
+    className: 'font-semibold text-[#9A4D28] dark:text-[#D9824C]',
+  },
+] as const;
+
 const SHORT_MONTHS_RU = [
   'Янв',
   'Фев',
@@ -975,52 +990,182 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     return { weeks, totalActions, activeDays, maxDayCount };
   }, [activities, collection]);
 
-  // Favorite authors & publishers from owned collection
-  const favoriteAuthors = useMemo(() => {
-    const map = new Map<string, { name: string; count: number; photo?: string }>();
-    for (const v of volumes) {
-      if (!collection[v.id]?.owned) continue;
-      const seen = new Set<string>();
-      for (const raw of v.a || []) {
-        const canonical = getCanonicalAuthorName(raw, authorsDb);
-        const key = canonical.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const cur = map.get(key);
-        if (cur) cur.count++;
-        else {
-          map.set(key, {
-            name: canonical,
-            count: 1,
-            photo: getAuthorRecord(canonical, authorsDb)?.photo,
-          });
+  // Favorite authors & publishers from owned collection (enriched for #1 spotlight + ranked runners-up)
+  const { favoriteAuthors, totalOwnedAuthorsCount, favoritePublishers, totalOwnedPublishersCount } =
+    useMemo(() => {
+      type Accumulator = {
+        name: string;
+        count: number;
+        readCount: number;
+        ratedCount: number;
+        ratingSum: number;
+        seriesCounts: Map<string, number>;
+        volumes: MangaVolume[];
+        photo?: string;
+      };
+
+      const authorCatalogTotals = new Map<string, number>();
+      const publisherCatalogTotals = new Map<string, number>();
+      const authorMap = new Map<string, Accumulator>();
+      const publisherMap = new Map<string, Accumulator>();
+
+      for (const v of volumes) {
+        const entry = collection[v.id];
+        const isOwned = Boolean(entry?.owned);
+        const isRead = Boolean(entry?.read);
+        const rating = entry?.rating && entry.rating >= 1 && entry.rating <= 10 ? entry.rating : 0;
+        const seriesLabel = (isOneshotVolume(v) ? v.t : v.series || v.t).trim();
+
+        const seenAuthors = new Set<string>();
+        for (const raw of v.a || []) {
+          const canonical = getCanonicalAuthorName(raw, authorsDb);
+          const key = canonical.toLowerCase();
+          if (seenAuthors.has(key)) continue;
+          seenAuthors.add(key);
+          authorCatalogTotals.set(key, (authorCatalogTotals.get(key) || 0) + 1);
+
+          if (!isOwned) continue;
+          let cur = authorMap.get(key);
+          if (!cur) {
+            cur = {
+              name: canonical,
+              count: 0,
+              readCount: 0,
+              ratedCount: 0,
+              ratingSum: 0,
+              seriesCounts: new Map(),
+              volumes: [],
+              photo: getAuthorRecord(canonical, authorsDb)?.photo,
+            };
+            authorMap.set(key, cur);
+          }
+          cur.count++;
+          if (isRead) cur.readCount++;
+          if (rating > 0) {
+            cur.ratedCount++;
+            cur.ratingSum += rating;
+          }
+          if (seriesLabel) {
+            cur.seriesCounts.set(seriesLabel, (cur.seriesCounts.get(seriesLabel) || 0) + 1);
+          }
+          cur.volumes.push(v);
+        }
+
+        if (v.pub) {
+          const pKey = v.pub.toLowerCase();
+          publisherCatalogTotals.set(pKey, (publisherCatalogTotals.get(pKey) || 0) + 1);
+
+          if (isOwned) {
+            let cur = publisherMap.get(pKey);
+            if (!cur) {
+              cur = {
+                name: v.pub,
+                count: 0,
+                readCount: 0,
+                ratedCount: 0,
+                ratingSum: 0,
+                seriesCounts: new Map(),
+                volumes: [],
+                photo: getPublisherRecord(v.pub, publishersDb)?.photo,
+              };
+              publisherMap.set(pKey, cur);
+            }
+            cur.count++;
+            if (isRead) cur.readCount++;
+            if (rating > 0) {
+              cur.ratedCount++;
+              cur.ratingSum += rating;
+            }
+            if (seriesLabel) {
+              cur.seriesCounts.set(seriesLabel, (cur.seriesCounts.get(seriesLabel) || 0) + 1);
+            }
+            cur.volumes.push(v);
+          }
         }
       }
-    }
-    return Array.from(map.values())
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ru'))
-      .slice(0, 6);
-  }, [volumes, collection, authorsDb]);
 
-  const favoritePublishers = useMemo(() => {
-    const map = new Map<string, { name: string; count: number; photo?: string }>();
-    for (const v of volumes) {
-      if (!collection[v.id]?.owned || !v.pub) continue;
-      const key = v.pub.toLowerCase();
-      const cur = map.get(key);
-      if (cur) cur.count++;
-      else {
-        map.set(key, {
-          name: v.pub,
-          count: 1,
-          photo: getPublisherRecord(v.pub, publishersDb)?.photo,
-        });
-      }
-    }
-    return Array.from(map.values())
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ru'))
-      .slice(0, 6);
-  }, [volumes, collection, publishersDb]);
+      const pickSampleCovers = (vols: MangaVolume[]): MangaVolume[] => {
+        const withCovers = vols
+          .filter((v) => Boolean(v.c))
+          .sort(
+            (a, b) =>
+              (collection[b.id]?.rating || 0) - (collection[a.id]?.rating || 0) ||
+              (collection[b.id]?.ownedAt || 0) - (collection[a.id]?.ownedAt || 0)
+          );
+        const picks: MangaVolume[] = [];
+        const seenSeries = new Set<string>();
+        const seenIds = new Set<string>();
+        for (const v of withCovers) {
+          if (picks.length >= 3) break;
+          const sKey = (v.series || v.t).toLowerCase();
+          if (!seenSeries.has(sKey)) {
+            seenSeries.add(sKey);
+            seenIds.add(v.id);
+            picks.push(v);
+          }
+        }
+        for (const v of withCovers) {
+          if (picks.length >= 3) break;
+          if (!seenIds.has(v.id)) {
+            seenIds.add(v.id);
+            picks.push(v);
+          }
+        }
+        return picks;
+      };
+
+      const finalize = (
+        map: Map<string, Accumulator>,
+        catalogTotals: Map<string, number>
+      ) => {
+        const sorted = Array.from(map.entries()).sort(
+          ([, a], [, b]) =>
+            b.count - a.count ||
+            b.readCount - a.readCount ||
+            a.name.localeCompare(b.name, 'ru')
+        );
+
+        return {
+          totalUnique: sorted.length,
+          items: sorted.slice(0, 3).map(([key, acc]) => {
+            const catalogTotal = catalogTotals.get(key) || acc.count;
+            const topSeries = Array.from(acc.seriesCounts.entries())
+              .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru'))
+              .slice(0, 3)
+              .map(([title]) => title);
+            return {
+              name: acc.name,
+              count: acc.count,
+              readCount: acc.readCount,
+              catalogTotal,
+              seriesCount: acc.seriesCounts.size,
+              avgRating: acc.ratedCount > 0 ? (acc.ratingSum / acc.ratedCount).toFixed(1) : null,
+              sharePct:
+                stats.ownedCount > 0
+                  ? Math.max(1, Math.round((acc.count / stats.ownedCount) * 100))
+                  : 0,
+              catalogPct:
+                catalogTotal > 0 ? Math.min(100, Math.round((acc.count / catalogTotal) * 100)) : 0,
+              readPct:
+                acc.count > 0 ? Math.min(100, Math.round((acc.readCount / acc.count) * 100)) : 0,
+              photo: acc.photo,
+              topSeries,
+              sampleVolumes: pickSampleCovers(acc.volumes),
+            };
+          }),
+        };
+      };
+
+      const authorsResult = finalize(authorMap, authorCatalogTotals);
+      const publishersResult = finalize(publisherMap, publisherCatalogTotals);
+
+      return {
+        favoriteAuthors: authorsResult.items,
+        totalOwnedAuthorsCount: authorsResult.totalUnique,
+        favoritePublishers: publishersResult.items,
+        totalOwnedPublishersCount: publishersResult.totalUnique,
+      };
+    }, [volumes, collection, authorsDb, publishersDb, stats.ownedCount]);
 
   if (!authReady || (authUser && isCloudVerified && cloudSyncing && !profile)) {
     return (
@@ -1171,8 +1316,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const donutCenterItem = hoveredGenreObj || genreBreakdown.items[0] || null;
 
   const maxRatingBucket = Math.max(1, ...stats.ratingBuckets);
-  const maxAuthorCount = Math.max(1, favoriteAuthors[0]?.count || 1);
-  const maxPublisherCount = Math.max(1, favoritePublishers[0]?.count || 1);
 
   return (
     <>
@@ -1503,96 +1646,203 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         {/* Mobile Favorite Authors & Publishers */}
         {(favoriteAuthors.length > 0 || favoritePublishers.length > 0) && (
-          <section className="grid grid-cols-1 gap-6 sm:gap-4">
+          <section className="grid grid-cols-1 gap-6 sm:gap-5">
             {favoriteAuthors.length > 0 && (
-              <div className="space-y-3 sm:space-y-4">
-                <div className="flex items-center justify-between border-b border-[#E4E7EC] pb-2.5 dark:border-[#232832]">
+              <div className="space-y-3">
+                <div className="flex items-baseline justify-between gap-2 border-b border-[#E4E7EC] pb-2.5 dark:border-[#232832]">
                   <h2 className="text-base font-bold text-[#111318] dark:text-[#F3F5F8]">
                     Любимые авторы
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab('authors')}
-                    className="text-[13px] font-medium text-[#525866] hover:text-[#111318] dark:text-[#949BA8] dark:hover:text-[#F3F5F8]"
-                  >
-                    Все авторы
-                  </button>
+                  <span className="font-mono text-xs text-[#646B7A] tabular-nums dark:text-[#8B93A3]">
+                    {totalOwnedAuthorsCount}{' '}
+                    {pluralRu(totalOwnedAuthorsCount, 'автор', 'автора', 'авторов')}
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
-                  {favoriteAuthors.map((a) => (
-                    <button
-                      key={a.name}
-                      type="button"
-                      onClick={() => onOpenAuthor(a.name)}
-                      className="flex items-center gap-2.5 rounded-xl border border-[#E4E7EC] bg-white p-2.5 text-left transition-colors hover:border-[#C5CBD6] sm:gap-3 sm:p-3 dark:border-[#232832] dark:bg-[#15181E] dark:hover:border-[#38404F]"
-                    >
-                      <AvatarImage
-                        src={a.photo}
-                        name={a.name}
-                        className="h-9 w-9 sm:h-10 sm:w-10"
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-[13px] font-semibold text-[#111318] dark:text-[#F3F5F8]">
-                          {a.name}
-                        </p>
-                        <p className="truncate font-mono text-xs text-[#646B7A] tabular-nums">
-                          <span className="sm:hidden">
-                            {a.count} {pluralRu(a.count, 'том', 'тома', 'томов')}
-                          </span>
-                          <span className="hidden sm:inline">
-                            {a.count} {pluralRu(a.count, 'том', 'тома', 'томов')} в коллекции
-                          </span>
-                        </p>
-                      </div>
-                    </button>
-                  ))}
+
+                <div className="flex flex-col gap-2.5">
+                  {favoriteAuthors.map((item, rankIdx) => {
+                    const rankStyle =
+                      PODIUM_RANK_STYLES[rankIdx] ?? PODIUM_RANK_STYLES[PODIUM_RANK_STYLES.length - 1];
+                    return (
+                      <button
+                        key={item.name}
+                        type="button"
+                        onClick={() => onOpenAuthor(item.name)}
+                        className="group relative w-full overflow-hidden rounded-2xl border border-[#E4E7EC] bg-white p-3.5 text-left transition-colors hover:border-[#C5CBD6] dark:border-[#232832] dark:bg-[#15181E] dark:hover:border-[#38404F]"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 flex-1 items-start gap-3">
+                            <AvatarImage
+                              src={item.photo}
+                              name={item.name}
+                              className="h-14 w-14"
+                              initialsClassName="text-base"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] tabular-nums">
+                                <span className={rankStyle.className}>{rankStyle.label}</span>
+                                <span aria-hidden="true" className="text-[#B5BCC8] dark:text-[#4B5363]">
+                                  ·
+                                </span>
+                                <span className="text-[#646B7A] dark:text-[#8B93A3]">
+                                  {item.sharePct}% полки
+                                </span>
+                                {item.avgRating && (
+                                  <>
+                                    <span
+                                      aria-hidden="true"
+                                      className="text-[#B5BCC8] dark:text-[#4B5363]"
+                                    >
+                                      ·
+                                    </span>
+                                    <span className="inline-flex items-center gap-0.5 font-semibold text-[#B45309] dark:text-[#FBBF24]">
+                                      <Star className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                                      {item.avgRating}
+                                    </span>
+                                  </>
+                                )}
+                              </p>
+                              <p className="mt-0.5 truncate text-[15px] font-bold text-[#111318] transition-colors group-hover:text-[#D93829] dark:text-[#F3F5F8] dark:group-hover:text-[#F05243]">
+                                {item.name}
+                              </p>
+                              <p className="mt-0.5 truncate text-xs text-[#525866] tabular-nums dark:text-[#949BA8]">
+                                <span className="font-mono font-semibold text-[#111318] dark:text-[#F3F5F8]">
+                                  {item.count} {pluralRu(item.count, 'том', 'тома', 'томов')}
+                                </span>
+                                {' · '}
+                                {item.seriesCount}{' '}
+                                {pluralRu(item.seriesCount, 'тайтл', 'тайтла', 'тайтлов')}
+                                {' · '}
+                                прочитано {item.readCount}
+                              </p>
+                              {item.topSeries.length > 0 && (
+                                <p className="mt-1 truncate text-[11px] text-[#646B7A] dark:text-[#8B93A3]">
+                                  {item.topSeries.join(' · ')}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {item.sampleVolumes.length > 0 && (
+                            <div className="hidden shrink-0 items-center -space-x-3 pt-0.5 sm:flex">
+                              {item.sampleVolumes.map((v, idx) => (
+                                <div
+                                  key={v.id}
+                                  style={{ zIndex: item.sampleVolumes.length - idx }}
+                                  className="w-[38px] overflow-hidden rounded-md border border-white bg-[#ECEEF2] shadow-xs dark:border-[#15181E] dark:bg-[#1B1F27]"
+                                >
+                                  <MangaCover volume={v} variant="mini" />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             {favoritePublishers.length > 0 && (
-              <div className="space-y-3 sm:space-y-4">
-                <div className="flex items-center justify-between border-b border-[#E4E7EC] pb-2.5 dark:border-[#232832]">
+              <div className="space-y-3">
+                <div className="flex items-baseline justify-between gap-2 border-b border-[#E4E7EC] pb-2.5 dark:border-[#232832]">
                   <h2 className="text-base font-bold text-[#111318] dark:text-[#F3F5F8]">
                     Любимые издательства
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab('publishers')}
-                    className="text-[13px] font-medium text-[#525866] hover:text-[#111318] dark:text-[#949BA8] dark:hover:text-[#F3F5F8]"
-                  >
-                    Все издательства
-                  </button>
+                  <span className="font-mono text-xs text-[#646B7A] tabular-nums dark:text-[#8B93A3]">
+                    {totalOwnedPublishersCount}{' '}
+                    {pluralRu(
+                      totalOwnedPublishersCount,
+                      'издательство',
+                      'издательства',
+                      'издательств'
+                    )}
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
-                  {favoritePublishers.map((p) => (
-                    <button
-                      key={p.name}
-                      type="button"
-                      onClick={() => onOpenPublisher(p.name)}
-                      className="flex items-center gap-2.5 rounded-xl border border-[#E4E7EC] bg-white p-2.5 text-left transition-colors hover:border-[#C5CBD6] sm:gap-3 sm:p-3 dark:border-[#232832] dark:bg-[#15181E] dark:hover:border-[#38404F]"
-                    >
-                      <AvatarImage
-                        src={p.photo}
-                        name={p.name}
-                        shape="rounded"
-                        className="h-9 w-9 sm:h-10 sm:w-10"
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-[13px] font-semibold text-[#111318] dark:text-[#F3F5F8]">
-                          {p.name}
-                        </p>
-                        <p className="truncate font-mono text-xs text-[#646B7A] tabular-nums">
-                          <span className="sm:hidden">
-                            {p.count} {pluralRu(p.count, 'том', 'тома', 'томов')}
-                          </span>
-                          <span className="hidden sm:inline">
-                            {p.count} {pluralRu(p.count, 'том', 'тома', 'томов')} в коллекции
-                          </span>
-                        </p>
-                      </div>
-                    </button>
-                  ))}
+
+                <div className="flex flex-col gap-2.5">
+                  {favoritePublishers.map((item, rankIdx) => {
+                    const rankStyle =
+                      PODIUM_RANK_STYLES[rankIdx] ?? PODIUM_RANK_STYLES[PODIUM_RANK_STYLES.length - 1];
+                    return (
+                      <button
+                        key={item.name}
+                        type="button"
+                        onClick={() => onOpenPublisher(item.name)}
+                        className="group relative w-full overflow-hidden rounded-2xl border border-[#E4E7EC] bg-white p-3.5 text-left transition-colors hover:border-[#C5CBD6] dark:border-[#232832] dark:bg-[#15181E] dark:hover:border-[#38404F]"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 flex-1 items-start gap-3">
+                            <AvatarImage
+                              src={item.photo}
+                              name={item.name}
+                              shape="rounded"
+                              className="h-14 w-14"
+                              initialsClassName="text-base"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] tabular-nums">
+                                <span className={rankStyle.className}>{rankStyle.label}</span>
+                                <span aria-hidden="true" className="text-[#B5BCC8] dark:text-[#4B5363]">
+                                  ·
+                                </span>
+                                <span className="text-[#646B7A] dark:text-[#8B93A3]">
+                                  {item.sharePct}% полки
+                                </span>
+                                {item.avgRating && (
+                                  <>
+                                    <span
+                                      aria-hidden="true"
+                                      className="text-[#B5BCC8] dark:text-[#4B5363]"
+                                    >
+                                      ·
+                                    </span>
+                                    <span className="inline-flex items-center gap-0.5 font-semibold text-[#B45309] dark:text-[#FBBF24]">
+                                      <Star className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                                      {item.avgRating}
+                                    </span>
+                                  </>
+                                )}
+                              </p>
+                              <p className="mt-0.5 truncate text-[15px] font-bold text-[#111318] transition-colors group-hover:text-[#D93829] dark:text-[#F3F5F8] dark:group-hover:text-[#F05243]">
+                                {item.name}
+                              </p>
+                              <p className="mt-0.5 truncate text-xs text-[#525866] tabular-nums dark:text-[#949BA8]">
+                                <span className="font-mono font-semibold text-[#111318] dark:text-[#F3F5F8]">
+                                  {item.count} {pluralRu(item.count, 'том', 'тома', 'томов')}
+                                </span>
+                                {' · '}
+                                {item.seriesCount}{' '}
+                                {pluralRu(item.seriesCount, 'тайтл', 'тайтла', 'тайтлов')}
+                                {' · '}
+                                прочитано {item.readCount}
+                              </p>
+                              {item.topSeries.length > 0 && (
+                                <p className="mt-1 truncate text-[11px] text-[#646B7A] dark:text-[#8B93A3]">
+                                  {item.topSeries.join(' · ')}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {item.sampleVolumes.length > 0 && (
+                            <div className="hidden shrink-0 items-center -space-x-3 pt-0.5 sm:flex">
+                              {item.sampleVolumes.map((v, idx) => (
+                                <div
+                                  key={v.id}
+                                  style={{ zIndex: item.sampleVolumes.length - idx }}
+                                  className="w-[38px] overflow-hidden rounded-md border border-white bg-[#ECEEF2] shadow-xs dark:border-[#15181E] dark:bg-[#1B1F27]"
+                                >
+                                  <MangaCover volume={v} variant="mini" />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1613,14 +1863,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {heroMosaicCovers.length > 0 && (
                 <div
                   aria-hidden="true"
-                  className="grid h-full w-full scale-[1.03] grid-cols-10 gap-1.5 px-1.5 opacity-90"
+                  className="grid h-full w-full grid-cols-10 gap-0 opacity-90"
                 >
                   {heroMosaicCovers.map((vol) => (
-                    <div key={vol.id} className="h-full overflow-hidden">
+                    <div key={vol.id} className="h-full min-w-0 overflow-hidden">
                       <MangaCover
                         volume={vol}
                         variant="strip"
-                        className="h-full w-full object-cover"
+                        className="aspect-auto! h-full w-full scale-[1.01]"
                       />
                     </div>
                   ))}
@@ -2720,54 +2970,107 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </section>
 
-        {/* 5. ANALYTICS ROW 3: FAVORITE AUTHORS & PUBLISHERS WITH SHARE BARS */}
+        {/* 5. ANALYTICS ROW 3: FAVORITE AUTHORS & PUBLISHERS — TOP-3 SPOTLIGHT PODIUM */}
         {(favoriteAuthors.length > 0 || favoritePublishers.length > 0) && (
-          <section className="grid grid-cols-2 gap-5">
+          <section className="grid grid-cols-2 items-stretch gap-5">
             {favoriteAuthors.length > 0 && (
-              <div className="rounded-2xl border border-[#E4E7EC] bg-white p-6 dark:border-[#232832] dark:bg-[#15181E]">
+              <div className="flex flex-col rounded-2xl border border-[#E4E7EC] bg-white p-6 dark:border-[#232832] dark:bg-[#15181E]">
                 <div className="flex items-baseline justify-between gap-2 border-b border-[#ECEEF2] pb-3.5 dark:border-[#232832]">
                   <h2 className="text-base font-bold tracking-tight text-[#111318] dark:text-[#F3F5F8]">
                     Любимые авторы
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab('authors')}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#525866] transition-colors hover:text-[#111318] dark:text-[#949BA8] dark:hover:text-[#F3F5F8]"
-                  >
-                    <span>Все авторы</span>
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
+                  <span className="font-mono text-xs text-[#646B7A] tabular-nums dark:text-[#8B93A3]">
+                    {totalOwnedAuthorsCount}{' '}
+                    {pluralRu(totalOwnedAuthorsCount, 'автор', 'автора', 'авторов')}
+                  </span>
                 </div>
 
-                <div className="mt-4 grid grid-cols-2 gap-3">
-                  {favoriteAuthors.map((a) => {
-                    const relPct = Math.max(10, Math.round((a.count / maxAuthorCount) * 100));
+                <div className="mt-4 flex flex-1 flex-col gap-3">
+                  {favoriteAuthors.map((item, rankIdx) => {
+                    const rankStyle =
+                      PODIUM_RANK_STYLES[rankIdx] ?? PODIUM_RANK_STYLES[PODIUM_RANK_STYLES.length - 1];
                     return (
                       <button
-                        key={a.name}
+                        key={item.name}
                         type="button"
-                        onClick={() => onOpenAuthor(a.name)}
-                        className="group flex items-center gap-3 rounded-xl border border-[#ECEEF2] bg-[#FAFBFD] p-3 text-left transition-colors hover:border-[#C5CBD6] hover:bg-white dark:border-[#232832] dark:bg-[#101318] dark:hover:border-[#38404F] dark:hover:bg-[#181C24]"
+                        onClick={() => onOpenAuthor(item.name)}
+                        className="group overflow-hidden rounded-xl border border-[#E4E7EC] bg-[#FAFBFD] p-4 text-left transition-colors hover:border-[#C5CBD6] hover:bg-white dark:border-[#232832] dark:bg-[#101318] dark:hover:border-[#38404F] dark:hover:bg-[#181C24]"
                       >
-                        <AvatarImage
-                          src={a.photo}
-                          name={a.name}
-                          className="h-12 w-12"
-                          initialsClassName="text-sm"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-[13px] font-semibold text-[#111318] transition-colors group-hover:text-[#D93829] dark:text-[#F3F5F8] dark:group-hover:text-[#F05243]">
-                            {a.name}
-                          </p>
-                          <p className="mt-0.5 font-mono text-[11px] text-[#646B7A] tabular-nums dark:text-[#8B93A3]">
-                            {a.count} {pluralRu(a.count, 'том', 'тома', 'томов')}
-                          </p>
-                          <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#E4E7EC] dark:bg-[#232832]">
-                            <div
-                              className="h-full rounded-full bg-[#111318] transition-all dark:bg-[#E5E7EB]"
-                              style={{ width: `${relPct}%` }}
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                            <AvatarImage
+                              src={item.photo}
+                              name={item.name}
+                              className="h-16 w-16"
+                              initialsClassName="text-base"
                             />
+                            <div className="min-w-0 flex-1">
+                              <p className="flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] tabular-nums">
+                                <span className={rankStyle.className}>{rankStyle.label}</span>
+                                <span aria-hidden="true" className="text-[#B5BCC8] dark:text-[#4B5363]">
+                                  ·
+                                </span>
+                                <span className="text-[#646B7A] dark:text-[#8B93A3]">
+                                  {item.sharePct}% коллекции
+                                </span>
+                                {item.avgRating && (
+                                  <>
+                                    <span
+                                      aria-hidden="true"
+                                      className="text-[#B5BCC8] dark:text-[#4B5363]"
+                                    >
+                                      ·
+                                    </span>
+                                    <span className="inline-flex items-center gap-0.5 font-semibold text-[#B45309] dark:text-[#FBBF24]">
+                                      <Star className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                                      {item.avgRating}
+                                    </span>
+                                  </>
+                                )}
+                              </p>
+
+                              <h3 className="mt-0.5 truncate text-[17px] leading-snug font-bold tracking-tight text-[#111318] transition-colors group-hover:text-[#D93829] dark:text-[#F3F5F8] dark:group-hover:text-[#F05243]">
+                                {item.name}
+                              </h3>
+
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#525866] tabular-nums dark:text-[#949BA8]">
+                                <span className="font-mono font-semibold text-[#111318] dark:text-[#F3F5F8]">
+                                  {item.count} {pluralRu(item.count, 'том', 'тома', 'томов')}
+                                </span>
+                                <span aria-hidden="true" className="text-[#B5BCC8] dark:text-[#4B5363]">
+                                  ·
+                                </span>
+                                <span>
+                                  {item.seriesCount}{' '}
+                                  {pluralRu(item.seriesCount, 'тайтл', 'тайтла', 'тайтлов')}
+                                </span>
+                                <span aria-hidden="true" className="text-[#B5BCC8] dark:text-[#4B5363]">
+                                  ·
+                                </span>
+                                <span>прочитано {item.readCount}</span>
+                              </div>
+
+                              {item.topSeries.length > 0 && (
+                                <p className="mt-1.5 truncate text-[11px] text-[#646B7A] dark:text-[#8B93A3]">
+                                  {item.topSeries.join(' · ')}
+                                </p>
+                              )}
+                            </div>
                           </div>
+
+                          {item.sampleVolumes.length > 0 && (
+                            <div className="flex shrink-0 items-center -space-x-3 pt-0.5">
+                              {item.sampleVolumes.map((v, idx) => (
+                                <div
+                                  key={v.id}
+                                  style={{ zIndex: item.sampleVolumes.length - idx }}
+                                  className="w-[42px] overflow-hidden rounded-md border border-white bg-[#ECEEF2] shadow-xs transition-transform duration-200 ease-out group-hover:-translate-y-0.5 dark:border-[#15181E] dark:bg-[#1B1F27]"
+                                >
+                                  <MangaCover volume={v} variant="mini" />
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </button>
                     );
@@ -2777,51 +3080,109 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
 
             {favoritePublishers.length > 0 && (
-              <div className="rounded-2xl border border-[#E4E7EC] bg-white p-6 dark:border-[#232832] dark:bg-[#15181E]">
+              <div className="flex flex-col rounded-2xl border border-[#E4E7EC] bg-white p-6 dark:border-[#232832] dark:bg-[#15181E]">
                 <div className="flex items-baseline justify-between gap-2 border-b border-[#ECEEF2] pb-3.5 dark:border-[#232832]">
                   <h2 className="text-base font-bold tracking-tight text-[#111318] dark:text-[#F3F5F8]">
                     Любимые издательства
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab('publishers')}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#525866] transition-colors hover:text-[#111318] dark:text-[#949BA8] dark:hover:text-[#F3F5F8]"
-                  >
-                    <span>Все издательства</span>
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
+                  <span className="font-mono text-xs text-[#646B7A] tabular-nums dark:text-[#8B93A3]">
+                    {totalOwnedPublishersCount}{' '}
+                    {pluralRu(
+                      totalOwnedPublishersCount,
+                      'издательство',
+                      'издательства',
+                      'издательств'
+                    )}
+                  </span>
                 </div>
 
-                <div className="mt-4 grid grid-cols-2 gap-3">
-                  {favoritePublishers.map((p) => {
-                    const relPct = Math.max(10, Math.round((p.count / maxPublisherCount) * 100));
+                <div className="mt-4 flex flex-1 flex-col gap-3">
+                  {favoritePublishers.map((item, rankIdx) => {
+                    const rankStyle =
+                      PODIUM_RANK_STYLES[rankIdx] ?? PODIUM_RANK_STYLES[PODIUM_RANK_STYLES.length - 1];
                     return (
                       <button
-                        key={p.name}
+                        key={item.name}
                         type="button"
-                        onClick={() => onOpenPublisher(p.name)}
-                        className="group flex items-center gap-3 rounded-xl border border-[#ECEEF2] bg-[#FAFBFD] p-3 text-left transition-colors hover:border-[#C5CBD6] hover:bg-white dark:border-[#232832] dark:bg-[#101318] dark:hover:border-[#38404F] dark:hover:bg-[#181C24]"
+                        onClick={() => onOpenPublisher(item.name)}
+                        className="group overflow-hidden rounded-xl border border-[#E4E7EC] bg-[#FAFBFD] p-4 text-left transition-colors hover:border-[#C5CBD6] hover:bg-white dark:border-[#232832] dark:bg-[#101318] dark:hover:border-[#38404F] dark:hover:bg-[#181C24]"
                       >
-                        <AvatarImage
-                          src={p.photo}
-                          name={p.name}
-                          shape="rounded"
-                          className="h-12 w-12"
-                          initialsClassName="text-sm"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-[13px] font-semibold text-[#111318] transition-colors group-hover:text-[#D93829] dark:text-[#F3F5F8] dark:group-hover:text-[#F05243]">
-                            {p.name}
-                          </p>
-                          <p className="mt-0.5 font-mono text-[11px] text-[#646B7A] tabular-nums dark:text-[#8B93A3]">
-                            {p.count} {pluralRu(p.count, 'том', 'тома', 'томов')}
-                          </p>
-                          <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#E4E7EC] dark:bg-[#232832]">
-                            <div
-                              className="h-full rounded-full bg-[#D93829] transition-all dark:bg-[#F05243]"
-                              style={{ width: `${relPct}%` }}
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                            <AvatarImage
+                              src={item.photo}
+                              name={item.name}
+                              shape="rounded"
+                              className="h-16 w-16"
+                              initialsClassName="text-base"
                             />
+                            <div className="min-w-0 flex-1">
+                              <p className="flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] tabular-nums">
+                                <span className={rankStyle.className}>{rankStyle.label}</span>
+                                <span aria-hidden="true" className="text-[#B5BCC8] dark:text-[#4B5363]">
+                                  ·
+                                </span>
+                                <span className="text-[#646B7A] dark:text-[#8B93A3]">
+                                  {item.sharePct}% коллекции
+                                </span>
+                                {item.avgRating && (
+                                  <>
+                                    <span
+                                      aria-hidden="true"
+                                      className="text-[#B5BCC8] dark:text-[#4B5363]"
+                                    >
+                                      ·
+                                    </span>
+                                    <span className="inline-flex items-center gap-0.5 font-semibold text-[#B45309] dark:text-[#FBBF24]">
+                                      <Star className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                                      {item.avgRating}
+                                    </span>
+                                  </>
+                                )}
+                              </p>
+
+                              <h3 className="mt-0.5 truncate text-[17px] leading-snug font-bold tracking-tight text-[#111318] transition-colors group-hover:text-[#D93829] dark:text-[#F3F5F8] dark:group-hover:text-[#F05243]">
+                                {item.name}
+                              </h3>
+
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#525866] tabular-nums dark:text-[#949BA8]">
+                                <span className="font-mono font-semibold text-[#111318] dark:text-[#F3F5F8]">
+                                  {item.count} {pluralRu(item.count, 'том', 'тома', 'томов')}
+                                </span>
+                                <span aria-hidden="true" className="text-[#B5BCC8] dark:text-[#4B5363]">
+                                  ·
+                                </span>
+                                <span>
+                                  {item.seriesCount}{' '}
+                                  {pluralRu(item.seriesCount, 'тайтл', 'тайтла', 'тайтлов')}
+                                </span>
+                                <span aria-hidden="true" className="text-[#B5BCC8] dark:text-[#4B5363]">
+                                  ·
+                                </span>
+                                <span>прочитано {item.readCount}</span>
+                              </div>
+
+                              {item.topSeries.length > 0 && (
+                                <p className="mt-1.5 truncate text-[11px] text-[#646B7A] dark:text-[#8B93A3]">
+                                  {item.topSeries.join(' · ')}
+                                </p>
+                              )}
+                            </div>
                           </div>
+
+                          {item.sampleVolumes.length > 0 && (
+                            <div className="flex shrink-0 items-center -space-x-3 pt-0.5">
+                              {item.sampleVolumes.map((v, idx) => (
+                                <div
+                                  key={v.id}
+                                  style={{ zIndex: item.sampleVolumes.length - idx }}
+                                  className="w-[42px] overflow-hidden rounded-md border border-white bg-[#ECEEF2] shadow-xs transition-transform duration-200 ease-out group-hover:-translate-y-0.5 dark:border-[#15181E] dark:bg-[#1B1F27]"
+                                >
+                                  <MangaCover volume={v} variant="mini" />
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </button>
                     );
