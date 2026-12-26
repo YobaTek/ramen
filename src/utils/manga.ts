@@ -120,11 +120,12 @@ export function resolveAssetUrl(raw?: string | null): string {
   }
 
   // Serve covers locally once all covers are present inside public/covers/ (GitHub Pages build)
-  if (
-    /^covers\//i.test(cleanRel) &&
-    import.meta.env.VITE_LOCAL_COVERS === 'true'
-  ) {
-    return withBaseUrl(cleanRel);
+  if (/^covers\//i.test(cleanRel)) {
+    if (import.meta.env.VITE_LOCAL_COVERS === 'true') {
+      return withBaseUrl(cleanRel);
+    }
+    const webpRel = cleanRel.replace(/\.(?:webp|jpe?g|png)$/i, '.webp');
+    return `${ASSET_BASE_URL}thumbs/384/${webpRel}`;
   }
 
   return `${ASSET_BASE_URL}${cleanRel}`;

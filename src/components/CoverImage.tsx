@@ -14,7 +14,7 @@ const COVER_VARIANT_WIDTHS: Record<
   mini: { w1x: 64, w15x: 96, w2x: 128 },
   strip: { w1x: 132, w15x: 198, w2x: 264 },
   card: { w1x: 240, w15x: 360, w2x: 480 },
-  detail: { w1x: 256, w15x: 384, w2x: null },
+  detail: { w1x: 256, w15x: 384, w2x: 512 },
 };
 
 const STATIC_THUMB_VARIANT_WIDTHS: Record<
@@ -24,7 +24,7 @@ const STATIC_THUMB_VARIANT_WIDTHS: Record<
   mini: { w1x: 128, w15x: 128, w2x: 128 },
   strip: { w1x: 240, w15x: 240, w2x: 384 },
   card: { w1x: 240, w15x: 384, w2x: 384 },
-  detail: { w1x: 240, w15x: 384, w2x: null },
+  detail: { w1x: 240, w15x: 384, w2x: 384 },
 };
 
 const PROXYABLE_COVER_RE = /^covers\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9._-]+)*\.(?:webp|jpe?g|png)$/i;

@@ -27,7 +27,7 @@ const COVER_ORIGIN = 'https://yobatek.github.io';
 const COVER_BASE_PREFIX = '/ramen/';
 const COVER_PATH_RE = /^covers\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9._-]+)*\.(?:webp|jpe?g|png)$/i;
 const ALLOWED_COVER_WIDTHS = new Set<number>([
-  64, 96, 128, 132, 198, 240, 256, 264, 360, 384, 480,
+  64, 96, 128, 132, 198, 240, 256, 264, 360, 384, 480, 512,
 ]);
 const MAX_COVER_UPSTREAM_BYTES = 2 * 1024 * 1024;
 const MAX_RAW_CACHE_ENTRIES = 120;
@@ -37,7 +37,7 @@ const MAX_RESIZED_CACHE_BYTES = 32 * 1024 * 1024;
 const COVER_NEG_CACHE_TTL_MS = 60 * 1000;
 const COVER_NEG_CACHE_MAX_ENTRIES = 500;
 const COVER_MISS_RATE_WINDOW_MS = 60 * 1000;
-const COVER_MISS_RATE_MAX_REQUESTS = 180;
+const COVER_MISS_RATE_MAX_REQUESTS = 1200;
 
 class ByteLruCache {
   private map = new Map<string, Buffer>();
@@ -207,51 +207,76 @@ async function fetchRawCover(safePath: string): Promise<Buffer> {
   if (existing) return existing;
 
   const task = (async () => {
-    // 1. Prefer local file in public/covers/... when available
-    const localFile = path.resolve(PUBLIC_DIR, safePath);
-    if (localFile.startsWith(PUBLIC_DIR + path.sep)) {
-      try {
-        const localBuf = await fs.readFile(localFile);
-        if (localBuf.byteLength > 0 && localBuf.byteLength <= MAX_COVER_UPSTREAM_BYTES) {
-          rawCoverCache.set(safePath, localBuf);
-          return localBuf;
+    const webpPath = safePath.replace(/\.(?:webp|jpe?g|png)$/i, '.webp');
+
+    // 1. Prefer local file in public/covers/... (or pre-generated public/thumbs/384/...) when available
+    for (const relCandidate of [safePath, `thumbs/384/${webpPath}`]) {
+      const localFile = path.resolve(PUBLIC_DIR, relCandidate);
+      if (localFile.startsWith(PUBLIC_DIR + path.sep)) {
+        try {
+          const localBuf = await fs.readFile(localFile);
+          if (localBuf.byteLength > 0 && localBuf.byteLength <= MAX_COVER_UPSTREAM_BYTES) {
+            rawCoverCache.set(safePath, localBuf);
+            return localBuf;
+          }
+        } catch {
+          // Try next local candidate or fall back to remote cover archive
         }
+      }
+    }
+
+    // 2. Fallback to remote GitHub Pages archive (static deploys publish thumbs/{384,240}/covers/...)
+    const remoteCandidates = [
+      `${COVER_BASE_PREFIX}thumbs/384/${webpPath}`,
+      `${COVER_BASE_PREFIX}${safePath}`,
+      `${COVER_BASE_PREFIX}thumbs/240/${webpPath}`,
+    ];
+
+    let lastStatus = 0;
+    let sawNotFoundOnly = true;
+
+    for (const remotePath of remoteCandidates) {
+      const upstreamUrl = new URL(remotePath, COVER_ORIGIN).toString();
+      let res: Response;
+      try {
+        res = await fetch(upstreamUrl, {
+          redirect: 'error',
+          headers: {
+            Accept: 'image/webp,image/*;q=0.8',
+          },
+          signal: AbortSignal.timeout(8000),
+        });
       } catch {
-        // Fall back to remote cover archive
+        sawNotFoundOnly = false;
+        continue;
       }
-    }
 
-    // 2. Fallback to remote cover archive
-    const upstreamUrl = new URL(`${COVER_BASE_PREFIX}${safePath}`, COVER_ORIGIN).toString();
-    const res = await fetch(upstreamUrl, {
-      redirect: 'error',
-      headers: {
-        Accept: 'image/webp,image/*;q=0.8',
-      },
-      signal: AbortSignal.timeout(8000),
-    });
-
-    if (!res.ok) {
-      if (res.status === 404 || res.status === 403 || res.status === 410) {
-        markCoverFailed(safePath);
+      if (!res.ok) {
+        lastStatus = res.status;
+        if (res.status !== 404 && res.status !== 403 && res.status !== 410) {
+          sawNotFoundOnly = false;
+        }
+        continue;
       }
-      throw new Error(`Upstream cover HTTP ${res.status}`);
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.startsWith('image/')) {
+        continue;
+      }
+
+      const buf = await readResponseBufferWithLimit(res, MAX_COVER_UPSTREAM_BYTES);
+      if (buf.byteLength === 0) {
+        continue;
+      }
+
+      rawCoverCache.set(safePath, buf);
+      return buf;
     }
 
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    if (!contentType.startsWith('image/')) {
+    if (sawNotFoundOnly && lastStatus) {
       markCoverFailed(safePath);
-      throw new Error('Upstream response is not an image');
     }
-
-    const buf = await readResponseBufferWithLimit(res, MAX_COVER_UPSTREAM_BYTES);
-    if (buf.byteLength === 0) {
-      markCoverFailed(safePath);
-      throw new Error('Upstream image payload invalid');
-    }
-
-    rawCoverCache.set(safePath, buf);
-    return buf;
+    throw new Error(`Upstream cover HTTP ${lastStatus || 'unavailable'}`);
   })();
 
   inFlightRaw.set(safePath, task);
