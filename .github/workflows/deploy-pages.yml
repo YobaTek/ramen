@@ -115,9 +115,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/thumbs
-          key: cover-thumbs-v2-${{ hashFiles('public/data/database.json', 'scripts/generate-cover-thumbs.mjs') }}
+          key: cover-thumbs-v3-${{ hashFiles('public/data/database.json', 'scripts/generate-cover-thumbs.mjs', 'public/covers/**') }}
           restore-keys: |
-            cover-thumbs-v2-
+            cover-thumbs-v3-
 
       - name: Pre-generate Mitchell-smoothed cover thumbnails
         env:
@@ -142,6 +142,7 @@ jobs:
         run: |
           mkdir -p dist/thumbs
           cp -r .cache/thumbs/. dist/thumbs/
+          rm -f dist/thumbs/.hashes.json
           cp dist/index.html dist/404.html
           touch dist/.nojekyll
 

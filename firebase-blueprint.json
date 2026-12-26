@@ -547,7 +547,7 @@
       "schema": {
         "$ref": "#/entities/UserProfile"
       },
-      "description": "Private collector profile document keyed by Firebase Auth UID."
+      "description": "Private collector profile document keyed by Firebase Auth UID (owner read/write; verified admins have read-only get/list access for monitoring registrations)."
     },
     "/users/{userId}/collection/{volumeId}": {
       "schema": {

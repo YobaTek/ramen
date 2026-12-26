@@ -521,8 +521,8 @@ service cloud.firestore {
 
     // --- Collection: /users/{userId} ---
     match /users/{userId} {
-      allow get: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
 
       allow create: if isVerifiedUser()
         && isValidId(userId)

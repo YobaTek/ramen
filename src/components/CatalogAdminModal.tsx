@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   BookPlus,
   Check,
@@ -6,10 +7,14 @@ import {
   Download,
   Edit3,
   Layers,
+  Loader2,
+  RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Sparkles,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -20,17 +25,23 @@ import type {
   ToastItem,
 } from '../types';
 import {
+  fetchAdminUsersPage,
+  fetchAdminUsersStats,
   generateCatalogId,
   sanitizeCoverRef,
+  type AdminUserRecord,
+  type AdminUsersStats,
   type CloudCatalogSeriesRecord,
   type CloudCatalogVolumeRecord,
 } from '../services/catalogAdmin';
-import { parseVolumeNumber, resolveAssetUrl } from '../utils/manga';
+import { parseVolumeNumber, pluralRu, resolveAssetUrl } from '../utils/manga';
+import { AvatarImage } from './CoverImage';
 
 export type CatalogAdminInitialMode =
   | { tab: 'volume'; volume?: MangaVolume | null; presetSeriesName?: string }
   | { tab: 'series'; seriesName?: string }
-  | { tab: 'cloud' };
+  | { tab: 'cloud' }
+  | { tab: 'users' };
 
 interface CatalogAdminModalProps {
   open: boolean;
@@ -156,6 +167,59 @@ function downloadJsonFile(filename: string, data: unknown) {
   URL.revokeObjectURL(url);
 }
 
+const ADMIN_USERS_LAST_SEEN_KEY = 'ramen_admin_users_last_seen_ms';
+
+function readStoredUsersLastSeenMs(): number {
+  try {
+    const raw = window.localStorage.getItem(ADMIN_USERS_LAST_SEEN_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeStoredUsersLastSeenMs(ms: number): void {
+  try {
+    window.localStorage.setItem(ADMIN_USERS_LAST_SEEN_KEY, String(Math.floor(ms)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function formatAdminDateTime(ms: number): string {
+  if (!ms || !Number.isFinite(ms)) return '—';
+  const date = new Date(ms);
+  const now = new Date();
+  const timeStr = date.toLocaleTimeString('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const isSameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (isSameDay) return `Сегодня, ${timeStr}`;
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate();
+  if (isYesterday) return `Вчера, ${timeStr}`;
+
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const dateStr = date.toLocaleDateString('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
+  return `${dateStr}, ${timeStr}`;
+}
+
 export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
   open,
   initialMode,
@@ -173,7 +237,7 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
   onDeleteSeries,
   pushToast,
 }) => {
-  const [tab, setTab] = useState<'volume' | 'series' | 'cloud'>('volume');
+  const [tab, setTab] = useState<'volume' | 'series' | 'cloud' | 'users'>('volume');
   const [volForm, setVolForm] = useState<VolumeFormState>(createEmptyVolumeForm);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -184,6 +248,18 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
   const [seriesDescInput, setSeriesDescInput] = useState('');
   const [seriesMedalInput, setSeriesMedalInput] = useState('');
   const [seriesIdInput, setSeriesIdInput] = useState('');
+
+  // Admin Users tab state (loaded lazily on demand)
+  const [usersList, setUsersList] = useState<AdminUserRecord[]>([]);
+  const [usersStats, setUsersStats] = useState<AdminUsersStats | null>(null);
+  const [usersCursor, setUsersCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [usersHasMore, setUsersHasMore] = useState(false);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersLoadingMore, setUsersLoadingMore] = useState(false);
+  const [usersError, setUsersError] = useState<string | null>(null);
+  const [usersQuery, setUsersQuery] = useState('');
+  const [previousVisitMs, setPreviousVisitMs] = useState<number>(0);
+  const usersLoadedOnceRef = useRef(false);
 
   const seriesNamesSorted = useMemo(
     () =>
@@ -279,9 +355,84 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
     setSeriesMedalInput(fromDb?.medal || fromGroup?.medal || '');
   };
 
+  const loadAdminUsers = useCallback(async (options?: { resetBaseline?: boolean }) => {
+    setUsersLoading(true);
+    setUsersError(null);
+    const baselineMs = options?.resetBaseline
+      ? readStoredUsersLastSeenMs()
+      : previousVisitMs || readStoredUsersLastSeenMs();
+    if (options?.resetBaseline) {
+      setPreviousVisitMs(baselineMs);
+    }
+
+    try {
+      const [stats, page] = await Promise.all([
+        fetchAdminUsersStats(baselineMs > 0 ? baselineMs : undefined),
+        fetchAdminUsersPage({ pageSize: 25, cursor: null }),
+      ]);
+      setUsersStats(stats);
+      setUsersList(page.users);
+      setUsersCursor(page.nextCursor);
+      setUsersHasMore(page.hasMore);
+      usersLoadedOnceRef.current = true;
+
+      const newestCreatedMs = page.users.reduce(
+        (max, u) => (u.createdAtMs > max ? u.createdAtMs : max),
+        0
+      );
+      writeStoredUsersLastSeenMs(Math.max(Date.now(), newestCreatedMs));
+    } catch (err) {
+      setUsersError(
+        err instanceof Error ? err.message : 'Не удалось загрузить список пользователей'
+      );
+    } finally {
+      setUsersLoading(false);
+    }
+  }, [previousVisitMs]);
+
+  const handleLoadMoreUsers = useCallback(async () => {
+    if (!usersHasMore || usersLoadingMore || !usersCursor) return;
+    setUsersLoadingMore(true);
+    setUsersError(null);
+    try {
+      const page = await fetchAdminUsersPage({ pageSize: 25, cursor: usersCursor });
+      setUsersList((prev) => {
+        const seen = new Set(prev.map((u) => u.uid));
+        const next = [...prev];
+        for (const u of page.users) {
+          if (!seen.has(u.uid)) next.push(u);
+        }
+        return next;
+      });
+      setUsersCursor(page.nextCursor);
+      setUsersHasMore(page.hasMore);
+    } catch (err) {
+      setUsersError(
+        err instanceof Error ? err.message : 'Не удалось догрузить пользователей'
+      );
+    } finally {
+      setUsersLoadingMore(false);
+    }
+  }, [usersHasMore, usersLoadingMore, usersCursor]);
+
+  const filteredUsers = useMemo(() => {
+    const q = usersQuery.trim().toLowerCase();
+    if (!q) return usersList;
+    return usersList.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(q) ||
+        u.username.toLowerCase().includes(q) ||
+        u.favoriteGenre.toLowerCase().includes(q) ||
+        u.uid.toLowerCase().includes(q)
+    );
+  }, [usersList, usersQuery]);
+
   // Sync modal state whenever opened
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      usersLoadedOnceRef.current = false;
+      return;
+    }
     setFormError(null);
     setSaving(false);
 
@@ -306,11 +457,19 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
         setSeriesDescInput('');
         setSeriesMedalInput('');
       }
+    } else if (initialMode.tab === 'users') {
+      setTab('users');
     } else {
       setTab('cloud');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialMode]);
+
+  useEffect(() => {
+    if (!open || tab !== 'users') return;
+    if (usersLoadedOnceRef.current) return;
+    void loadAdminUsers({ resetBaseline: true });
+  }, [open, tab, loadAdminUsers]);
 
   useEffect(() => {
     if (!open) return;
@@ -519,7 +678,7 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 border-b border-[#E4E7EC] bg-[#F8F9FA] px-5 py-2 dark:border-[#232832] dark:bg-[#111419]">
+        <div className="flex flex-wrap items-center gap-1 border-b border-[#E4E7EC] bg-[#F8F9FA] px-5 py-2 dark:border-[#232832] dark:bg-[#111419]">
           <button
             type="button"
             onClick={() => {
@@ -569,6 +728,27 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
             <span className="ml-0.5 rounded bg-black/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums dark:bg-white/15">
               {cloudVolumes.length + cloudSeries.length}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTab('users');
+              setFormError(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              tab === 'users'
+                ? 'bg-[#111318] text-white dark:bg-[#F3F5F8] dark:text-[#111318]'
+                : 'text-[#525866] hover:bg-[#ECEEF2] dark:text-[#949BA8] dark:hover:bg-[#1B1F27]'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>Пользователи</span>
+            {usersStats !== null && (
+              <span className="ml-0.5 rounded bg-black/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums dark:bg-white/15">
+                {usersStats.totalCount}
+              </span>
+            )}
           </button>
         </div>
 
@@ -1178,6 +1358,214 @@ export const CatalogAdminModal: React.FC<CatalogAdminModalProps> = ({
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {tab === 'users' && (
+            <div className="space-y-4">
+              {/* Summary Metrics */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="rounded-xl border border-[#E4E7EC] bg-[#F8F9FA] px-4 py-3 dark:border-[#232832] dark:bg-[#111419]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#646B7A] dark:text-[#8B93A3]">
+                    Всего пользователей
+                  </p>
+                  <p className="mt-1 font-mono text-2xl font-bold text-[#111318] tabular-nums dark:text-[#F3F5F8]">
+                    {usersStats ? usersStats.totalCount : '—'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#646B7A] dark:text-[#8B93A3]">
+                    аккаунтов в базе
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[#E4E7EC] bg-[#F8F9FA] px-4 py-3 dark:border-[#232832] dark:bg-[#111419]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#646B7A] dark:text-[#8B93A3]">
+                    Новые за 7 дней
+                  </p>
+                  <p className="mt-1 font-mono text-2xl font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                    {usersStats
+                      ? `${usersStats.last7DaysCount > 0 ? '+' : ''}${usersStats.last7DaysCount}`
+                      : '—'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#646B7A] dark:text-[#8B93A3]">
+                    регистраций за неделю
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[#E4E7EC] bg-[#F8F9FA] px-4 py-3 dark:border-[#232832] dark:bg-[#111419]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#646B7A] dark:text-[#8B93A3]">
+                    С прошлого визита
+                  </p>
+                  <p
+                    className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
+                      usersStats && (usersStats.sinceLastSeenCount ?? 0) > 0
+                        ? 'text-[#D93829] dark:text-[#F05243]'
+                        : 'text-[#111318] dark:text-[#F3F5F8]'
+                    }`}
+                  >
+                    {usersStats
+                      ? usersStats.sinceLastSeenCount !== null
+                        ? `${usersStats.sinceLastSeenCount > 0 ? '+' : ''}${usersStats.sinceLastSeenCount}`
+                        : '—'
+                      : '—'}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-[#646B7A] dark:text-[#8B93A3]">
+                    {previousVisitMs > 0
+                      ? `с ${formatAdminDateTime(previousVisitMs)}`
+                      : 'отсчёт начнётся со следующего визита'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Search & Refresh Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="relative min-w-[220px] flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8A92A0]" />
+                  <input
+                    type="text"
+                    value={usersQuery}
+                    onChange={(e) => setUsersQuery(e.target.value)}
+                    placeholder="Фильтр по имени, @нику или жанру..."
+                    className={`${inputCls} pl-8.5`}
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={usersLoading}
+                  onClick={() => void loadAdminUsers({ resetBaseline: false })}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8DCE3] bg-white px-3 py-2 text-xs font-semibold text-[#111318] transition-colors hover:bg-[#ECEEF2] disabled:opacity-60 dark:border-[#2A303C] dark:bg-[#181C23] dark:text-[#F3F5F8] dark:hover:bg-[#232832]"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
+                  <span>Обновить</span>
+                </button>
+              </div>
+
+              {/* Error Banner */}
+              {usersError && (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-[#D93829]/30 bg-[#D93829]/8 px-3.5 py-2.5 text-xs text-[#B91C1C] dark:border-[#F05243]/35 dark:bg-[#F05243]/10 dark:text-[#FCA5A5]">
+                  <span>{usersError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadAdminUsers({ resetBaseline: false })}
+                    className="shrink-0 font-semibold underline underline-offset-2"
+                  >
+                    Повторить
+                  </button>
+                </div>
+              )}
+
+              {/* Users List */}
+              {usersLoading && usersList.length === 0 ? (
+                <div className="divide-y divide-[#E4E7EC] overflow-hidden rounded-xl border border-[#E4E7EC] dark:divide-[#232832] dark:border-[#232832]">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-3 bg-white px-4 py-3 dark:bg-[#15181E]"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="h-9 w-9 animate-pulse rounded-full bg-[#ECEEF2] dark:bg-[#1E222B]" />
+                        <div className="space-y-1.5">
+                          <div className="h-3.5 w-36 animate-pulse rounded bg-[#ECEEF2] dark:bg-[#1E222B]" />
+                          <div className="h-3 w-24 animate-pulse rounded bg-[#F2F4F7] dark:bg-[#1A1E26]" />
+                        </div>
+                      </div>
+                      <div className="h-3.5 w-28 animate-pulse rounded bg-[#F2F4F7] dark:bg-[#1A1E26]" />
+                    </div>
+                  ))}
+                </div>
+              ) : filteredUsers.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#D8DCE3] px-4 py-8 text-center text-xs text-[#646B7A] dark:border-[#2A303C] dark:text-[#8B93A3]">
+                  {usersQuery.trim()
+                    ? 'Среди загруженных пользователей ничего не найдено.'
+                    : 'Зарегистрированных пользователей пока нет.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-[#E4E7EC] overflow-hidden rounded-xl border border-[#E4E7EC] dark:divide-[#232832] dark:border-[#232832]">
+                  {filteredUsers.map((u) => {
+                    const isNewSinceLastVisit =
+                      previousVisitMs > 0 && u.createdAtMs > previousVisitMs;
+                    const showLastActive =
+                      u.lastWriteAtMs > 0 && Math.abs(u.lastWriteAtMs - u.createdAtMs) > 60_000;
+
+                    return (
+                      <div
+                        key={u.uid}
+                        className="flex flex-wrap items-center justify-between gap-3 bg-white px-3.5 py-2.5 sm:flex-nowrap dark:bg-[#15181E]"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <AvatarImage
+                            src={u.avatarUrl}
+                            name={u.displayName}
+                            className="h-9 w-9"
+                            initialsClassName="text-xs"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <p className="truncate text-sm font-semibold text-[#111318] dark:text-[#F3F5F8]">
+                                {u.displayName}
+                              </p>
+                              {u.username && (
+                                <span className="truncate font-mono text-[11px] text-[#646B7A] dark:text-[#8B93A3]">
+                                  @{u.username}
+                                </span>
+                              )}
+                              {isNewSinceLastVisit && (
+                                <span className="shrink-0 rounded bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                  Новый
+                                </span>
+                              )}
+                            </div>
+                            <p className="truncate text-xs text-[#646B7A] dark:text-[#8B93A3]">
+                              {u.favoriteGenre
+                                ? `Любимый жанр: ${u.favoriteGenre}`
+                                : u.bio || `ID: ${u.uid.slice(0, 12)}…`}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <p className="font-mono text-xs font-medium text-[#111318] tabular-nums dark:text-[#F3F5F8]">
+                            {formatAdminDateTime(u.createdAtMs)}
+                          </p>
+                          <p className="text-[11px] text-[#646B7A] tabular-nums dark:text-[#8B93A3]">
+                            {showLastActive
+                              ? `активен ${formatAdminDateTime(u.lastWriteAtMs)}`
+                              : 'регистрация'}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Pagination Footer */}
+              {usersList.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <p className="text-xs text-[#646B7A] tabular-nums dark:text-[#8B93A3]">
+                    Показано {filteredUsers.length}
+                    {usersQuery.trim() ? ` из ${usersList.length} загруженных` : ''}
+                    {usersStats && !usersQuery.trim()
+                      ? ` из ${usersStats.totalCount} ${pluralRu(
+                          usersStats.totalCount,
+                          'пользователя',
+                          'пользователей',
+                          'пользователей'
+                        )}`
+                      : ''}
+                  </p>
+                  {usersHasMore && (
+                    <button
+                      type="button"
+                      disabled={usersLoadingMore}
+                      onClick={() => void handleLoadMoreUsers()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8DCE3] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#111318] transition-colors hover:bg-[#ECEEF2] disabled:opacity-60 dark:border-[#2A303C] dark:bg-[#181C23] dark:text-[#F3F5F8] dark:hover:bg-[#232832]"
+                    >
+                      {usersLoadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{usersLoadingMore ? 'Загрузка…' : 'Загрузить ещё'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

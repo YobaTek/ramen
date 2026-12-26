@@ -3,14 +3,21 @@ import {
   collection as fsCollection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
+  Timestamp,
   updateDoc,
   where,
+  type DocumentData,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
   db,
@@ -560,4 +567,117 @@ export function mergeHybridCatalog(
 function stripCloudVolumeMeta(cv: CloudCatalogVolumeRecord): MangaVolume {
   const { deleted: _d, isPublished: _p, updatedBy: _u, updatedAtMs: _t, ...clean } = cv;
   return clean;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  displayName: string;
+  username: string;
+  avatarUrl: string;
+  favoriteGenre: string;
+  bio: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  lastWriteAtMs: number;
+  quotaCount: number;
+}
+
+export interface AdminUsersStats {
+  totalCount: number;
+  last7DaysCount: number;
+  sinceLastSeenCount: number | null;
+}
+
+export interface AdminUsersPageResult {
+  users: AdminUserRecord[];
+  nextCursor: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
+
+function timestampToMillis(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'object' && value !== null) {
+    const maybeTs = value as { toMillis?: () => number; seconds?: number };
+    if (typeof maybeTs.toMillis === 'function') {
+      const ms = maybeTs.toMillis();
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    if (typeof maybeTs.seconds === 'number') {
+      return maybeTs.seconds * 1000;
+    }
+  }
+  return 0;
+}
+
+function mapAdminUserDoc(snap: QueryDocumentSnapshot<DocumentData>): AdminUserRecord {
+  const data = snap.data() || {};
+  return {
+    uid: typeof data.uid === 'string' && data.uid ? data.uid : snap.id,
+    displayName: typeof data.displayName === 'string' && data.displayName.trim()
+      ? data.displayName.trim()
+      : 'Коллекционер',
+    username: typeof data.username === 'string' ? data.username.trim() : '',
+    avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl.trim() : '',
+    favoriteGenre: typeof data.favoriteGenre === 'string' ? data.favoriteGenre.trim() : '',
+    bio: typeof data.bio === 'string' ? data.bio.trim() : '',
+    createdAtMs: timestampToMillis(data.createdAt),
+    updatedAtMs: timestampToMillis(data.updatedAt),
+    lastWriteAtMs: timestampToMillis(data.lastWriteAt),
+    quotaCount: typeof data.quotaCount === 'number' && Number.isFinite(data.quotaCount)
+      ? data.quotaCount
+      : 0,
+  };
+}
+
+export async function fetchAdminUsersStats(lastSeenMs?: number): Promise<AdminUsersStats> {
+  const usersRef = fsCollection(db, 'users');
+  const sevenDaysAgo = Timestamp.fromMillis(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  try {
+    const [totalSnap, last7Snap, sinceLastSnap] = await Promise.all([
+      getCountFromServer(usersRef),
+      getCountFromServer(query(usersRef, where('createdAt', '>=', sevenDaysAgo))),
+      lastSeenMs && lastSeenMs > 0
+        ? getCountFromServer(
+            query(usersRef, where('createdAt', '>', Timestamp.fromMillis(lastSeenMs)))
+          )
+        : Promise.resolve(null),
+    ]);
+
+    return {
+      totalCount: totalSnap.data().count,
+      last7DaysCount: last7Snap.data().count,
+      sinceLastSeenCount: sinceLastSnap ? sinceLastSnap.data().count : null,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'users');
+  }
+}
+
+export async function fetchAdminUsersPage(options?: {
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot<DocumentData> | null;
+}): Promise<AdminUsersPageResult> {
+  const safeLimit = Math.max(1, Math.min(options?.pageSize ?? 25, 50));
+  const usersRef = fsCollection(db, 'users');
+  const constraints: QueryConstraint[] = [orderBy('createdAt', 'desc')];
+  if (options?.cursor) {
+    constraints.push(startAfter(options.cursor));
+  }
+  constraints.push(limit(safeLimit + 1));
+
+  try {
+    const snap = await getDocs(query(usersRef, ...constraints));
+    const hasMore = snap.docs.length > safeLimit;
+    const pageDocs = hasMore ? snap.docs.slice(0, safeLimit) : snap.docs;
+    const users = pageDocs.map(mapAdminUserDoc);
+    const nextCursor = pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null;
+    return {
+      users,
+      nextCursor,
+      hasMore,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'users');
+  }
 }

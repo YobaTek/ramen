@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,7 @@ const OUT_DIR = path.resolve(
   ROOT_DIR,
   process.env.THUMBS_OUT_DIR || path.join('dist', 'thumbs')
 );
+const HASHES_MANIFEST_PATH = path.join(OUT_DIR, '.hashes.json');
 
 const COVER_ORIGIN = 'https://yobatek.github.io';
 const COVER_BASE_PREFIX = '/ramen/';
@@ -45,6 +47,10 @@ function toWebpRelPath(relPath) {
   return relPath.replace(/\.(?:webp|jpe?g|png)$/i, '.webp');
 }
 
+function hashBuffer(buf) {
+  return crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16);
+}
+
 async function fileHasContent(filePath) {
   try {
     const st = await fs.stat(filePath);
@@ -54,21 +60,34 @@ async function fileHasContent(filePath) {
   }
 }
 
-async function loadCoverBuffer(relPath) {
-  // 1. Prefer local file in public/covers/... (works for GUNNM and any locally stored covers)
-  const localFile = path.resolve(PUBLIC_DIR, relPath);
-  if (localFile.startsWith(PUBLIC_DIR + path.sep)) {
-    try {
-      const buf = await fs.readFile(localFile);
-      if (buf.byteLength > 0) return buf;
-    } catch {
-      // Not stored locally; fall back to remote catalog origin
+async function readHashesManifest() {
+  try {
+    const raw = await fs.readFile(HASHES_MANIFEST_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed;
     }
+  } catch {
+    // Manifest does not exist yet
   }
+  return {};
+}
 
+async function readLocalCoverBuffer(relPath) {
+  const localFile = path.resolve(PUBLIC_DIR, relPath);
+  if (!localFile.startsWith(PUBLIC_DIR + path.sep)) return null;
+  try {
+    const buf = await fs.readFile(localFile);
+    if (buf.byteLength > 0) return buf;
+  } catch {
+    // Not stored locally
+  }
+  return null;
+}
+
+async function fetchRemoteCoverBuffer(relPath) {
   if (LOCAL_ONLY) return null;
 
-  // 2. Fallback to legacy remote GitHub Pages cover archive
   const upstreamUrl = new URL(`${COVER_BASE_PREFIX}${relPath}`, COVER_ORIGIN).toString();
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -99,36 +118,8 @@ async function loadCoverBuffer(relPath) {
   throw lastErr;
 }
 
-async function processCover(relPath, stats) {
-  const webpRel = toWebpRelPath(relPath);
-  const missingWidths = [];
-
-  for (const width of THUMB_WIDTHS) {
-    const destPath = path.join(OUT_DIR, String(width), webpRel);
-    if (!(await fileHasContent(destPath))) {
-      missingWidths.push({ width, destPath });
-    }
-  }
-
-  if (missingWidths.length === 0) {
-    stats.cached++;
-    return;
-  }
-
-  let rawBuf;
-  try {
-    rawBuf = await loadCoverBuffer(relPath);
-  } catch {
-    stats.failed++;
-    return;
-  }
-
-  if (!rawBuf) {
-    stats.skipped++;
-    return;
-  }
-
-  for (const { width, destPath } of missingWidths) {
+async function writeThumbnails(rawBuf, targets) {
+  for (const { width, destPath } of targets) {
     await fs.mkdir(path.dirname(destPath), { recursive: true });
     await sharp(rawBuf, {
       failOn: 'none',
@@ -147,7 +138,61 @@ async function processCover(relPath, stats) {
       })
       .toFile(destPath);
   }
+}
 
+async function processCover(relPath, stats, hashes) {
+  const webpRel = toWebpRelPath(relPath);
+  const allTargets = THUMB_WIDTHS.map((width) => ({
+    width,
+    destPath: path.join(OUT_DIR, String(width), webpRel),
+  }));
+
+  const missingTargets = [];
+  for (const target of allTargets) {
+    if (!(await fileHasContent(target.destPath))) {
+      missingTargets.push(target);
+    }
+  }
+
+  // Prefer local file in public/covers/... and verify its content hash against manifest
+  const localBuf = await readLocalCoverBuffer(relPath);
+  if (localBuf) {
+    const currentHash = hashBuffer(localBuf);
+    const prevHash = hashes[relPath];
+    const sourceChanged = prevHash !== currentHash;
+
+    if (!sourceChanged && missingTargets.length === 0) {
+      stats.cached++;
+      return;
+    }
+
+    const targetsToBuild = sourceChanged ? allTargets : missingTargets;
+    await writeThumbnails(localBuf, targetsToBuild);
+    hashes[relPath] = currentHash;
+    stats.manifestDirty = true;
+    stats.generated++;
+    return;
+  }
+
+  if (missingTargets.length === 0) {
+    stats.cached++;
+    return;
+  }
+
+  let rawBuf;
+  try {
+    rawBuf = await fetchRemoteCoverBuffer(relPath);
+  } catch {
+    stats.failed++;
+    return;
+  }
+
+  if (!rawBuf) {
+    stats.skipped++;
+    return;
+  }
+
+  await writeThumbnails(rawBuf, missingTargets);
   stats.generated++;
 }
 
@@ -169,8 +214,9 @@ async function main() {
   }
 
   await fs.mkdir(OUT_DIR, { recursive: true });
+  const hashes = await readHashesManifest();
 
-  const stats = { cached: 0, generated: 0, skipped: 0, failed: 0 };
+  const stats = { cached: 0, generated: 0, skipped: 0, failed: 0, manifestDirty: false };
   const startedAt = Date.now();
   let cursor = 0;
 
@@ -178,7 +224,7 @@ async function main() {
     while (cursor < uniqueCovers.length) {
       const idx = cursor++;
       const relPath = uniqueCovers[idx];
-      await processCover(relPath, stats);
+      await processCover(relPath, stats, hashes);
       const done = stats.cached + stats.generated + stats.skipped + stats.failed;
       if (done % 250 === 0 || done === uniqueCovers.length) {
         console.log(
@@ -189,6 +235,10 @@ async function main() {
   });
 
   await Promise.all(workers);
+
+  if (stats.manifestDirty) {
+    await fs.writeFile(HASHES_MANIFEST_PATH, JSON.stringify(hashes) + '\n', 'utf8');
+  }
 
   const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
   console.log(
