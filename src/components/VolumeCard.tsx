@@ -268,7 +268,7 @@ export const VolumeCard: React.FC<VolumeCardProps> = ({
             onClick={handleOpenMenuBtn}
             aria-label="Действия с томом"
             title="Действия"
-            className="absolute top-1.5 right-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-md bg-black/55 text-white opacity-90 backdrop-blur-xs transition-opacity duration-150 hover:bg-black/80 focus-visible:opacity-100 sm:top-2 sm:right-2 sm:h-7 sm:w-7 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
+            className="absolute top-1.5 right-1.5 z-10 flex h-7 w-7 items-center justify-center rounded-md bg-black/55 text-white opacity-90 backdrop-blur-xs transition-opacity duration-150 hover:bg-black/80 focus-visible:opacity-100 sm:top-2 sm:right-2 sm:h-7 sm:w-7 [@media(any-hover:hover)]:opacity-0 [@media(any-hover:hover)]:group-hover:opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
           >
             <MoreHorizontal className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
           </button>
