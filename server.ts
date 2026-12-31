@@ -195,15 +195,31 @@ async function readResponseBufferWithLimit(res: Response, maxBytes: number): Pro
   return Buffer.concat(chunks, total);
 }
 
-async function fetchRawCover(safePath: string): Promise<Buffer> {
-  const cached = rawCoverCache.get(safePath);
+async function getLocalCoverStamp(safePath: string): Promise<string> {
+  const localFile = path.resolve(PUBLIC_DIR, safePath);
+  if (localFile.startsWith(PUBLIC_DIR + path.sep)) {
+    try {
+      const st = await fs.stat(localFile);
+      if (st.isFile() && st.size > 0) {
+        return `${Math.trunc(st.mtimeMs)}-${st.size}`;
+      }
+    } catch {
+      // Not present locally
+    }
+  }
+  return 'remote';
+}
+
+async function fetchRawCover(safePath: string, stamp: string): Promise<Buffer> {
+  const rawKey = `${safePath}#${stamp}`;
+  const cached = rawCoverCache.get(rawKey);
   if (cached) return cached;
 
   if (isCoverNegativelyCached(safePath)) {
     throw new Error('Upstream cover temporarily unavailable');
   }
 
-  const existing = inFlightRaw.get(safePath);
+  const existing = inFlightRaw.get(rawKey);
   if (existing) return existing;
 
   const task = (async () => {
@@ -216,7 +232,7 @@ async function fetchRawCover(safePath: string): Promise<Buffer> {
         try {
           const localBuf = await fs.readFile(localFile);
           if (localBuf.byteLength > 0 && localBuf.byteLength <= MAX_COVER_UPSTREAM_BYTES) {
-            rawCoverCache.set(safePath, localBuf);
+            rawCoverCache.set(rawKey, localBuf);
             return localBuf;
           }
         } catch {
@@ -269,7 +285,7 @@ async function fetchRawCover(safePath: string): Promise<Buffer> {
         continue;
       }
 
-      rawCoverCache.set(safePath, buf);
+      rawCoverCache.set(rawKey, buf);
       return buf;
     }
 
@@ -279,16 +295,16 @@ async function fetchRawCover(safePath: string): Promise<Buffer> {
     throw new Error(`Upstream cover HTTP ${lastStatus || 'unavailable'}`);
   })();
 
-  inFlightRaw.set(safePath, task);
+  inFlightRaw.set(rawKey, task);
   try {
     return await task;
   } finally {
-    inFlightRaw.delete(safePath);
+    inFlightRaw.delete(rawKey);
   }
 }
 
-async function getResizedCover(safePath: string, width: number): Promise<Buffer> {
-  const cacheKey = `${safePath}@${width}`;
+async function getResizedCover(safePath: string, width: number, stamp: string): Promise<Buffer> {
+  const cacheKey = `${safePath}#${stamp}@${width}`;
   const cached = resizedCoverCache.get(cacheKey);
   if (cached) return cached;
 
@@ -296,7 +312,7 @@ async function getResizedCover(safePath: string, width: number): Promise<Buffer>
   if (existing) return existing;
 
   const task = (async () => {
-    const rawBuf = await fetchRawCover(safePath);
+    const rawBuf = await fetchRawCover(safePath, stamp);
     const output = await sharp(rawBuf, {
       failOn: 'none',
       limitInputPixels: SHARP_MAX_INPUT_PIXELS,
@@ -639,11 +655,13 @@ async function startServer() {
       return;
     }
 
-    const cacheKey = `${safePath}@${width}`;
+    const stamp = await getLocalCoverStamp(safePath);
+    const cacheKey = `${safePath}#${stamp}@${width}`;
+    const cacheControl = IS_PROD ? 'public, max-age=604800, immutable' : 'no-cache';
     const cached = resizedCoverCache.get(cacheKey);
     if (cached) {
       res.setHeader('Content-Type', 'image/webp');
-      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+      res.setHeader('Cache-Control', cacheControl);
       res.send(cached);
       return;
     }
@@ -655,9 +673,9 @@ async function startServer() {
     }
 
     try {
-      const webpBuffer = await getResizedCover(safePath, width);
+      const webpBuffer = await getResizedCover(safePath, width, stamp);
       res.setHeader('Content-Type', 'image/webp');
-      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+      res.setHeader('Cache-Control', cacheControl);
       res.send(webpBuffer);
     } catch {
       res.status(502).json({ error: 'Cover unavailable' });

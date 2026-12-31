@@ -8,6 +8,7 @@ import type {
 } from '../types';
 
 export const ASSET_BASE_URL = 'https://yobatek.github.io/ramen/';
+export const COVER_CACHE_VERSION = '20261231-1';
 
 export function getSeriesStatusBadgeClass(status?: string | null): string {
   const normalized = (status || '').trim().toLowerCase();
@@ -122,10 +123,10 @@ export function resolveAssetUrl(raw?: string | null): string {
   // Serve covers locally once all covers are present inside public/covers/ (GitHub Pages build)
   if (/^covers\//i.test(cleanRel)) {
     if (import.meta.env.VITE_LOCAL_COVERS === 'true') {
-      return withBaseUrl(cleanRel);
+      return `${withBaseUrl(cleanRel)}?v=${COVER_CACHE_VERSION}`;
     }
     const webpRel = cleanRel.replace(/\.(?:webp|jpe?g|png)$/i, '.webp');
-    return `${ASSET_BASE_URL}thumbs/384/${webpRel}`;
+    return `${ASSET_BASE_URL}thumbs/384/${webpRel}?v=${COVER_CACHE_VERSION}`;
   }
 
   return `${ASSET_BASE_URL}${cleanRel}`;

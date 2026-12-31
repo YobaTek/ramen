@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import type { MangaVolume } from '../types';
-import { formatVolumeBadge, resolveAssetUrl, withBaseUrl } from '../utils/manga';
+import { COVER_CACHE_VERSION, formatVolumeBadge, resolveAssetUrl, withBaseUrl } from '../utils/manga';
 
 export type CoverVariant = 'mini' | 'strip' | 'card' | 'detail';
 
@@ -50,12 +50,12 @@ function extractStaticThumbCoverPath(raw?: string | null): string | null {
 }
 
 function buildCoverProxyUrl(coverPath: string, width: number): string {
-  return `/api/cover?path=${encodeURIComponent(coverPath)}&w=${width}`;
+  return `/api/cover?path=${encodeURIComponent(coverPath)}&w=${width}&v=${COVER_CACHE_VERSION}`;
 }
 
 function buildStaticThumbUrl(coverPath: string, width: number): string {
   const webpPath = coverPath.replace(/\.(?:webp|jpe?g|png)$/i, '.webp');
-  return withBaseUrl(`/thumbs/${width}/${webpPath}`);
+  return `${withBaseUrl(`/thumbs/${width}/${webpPath}`)}?v=${COVER_CACHE_VERSION}`;
 }
 
 interface MangaCoverProps {
