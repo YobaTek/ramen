@@ -10,7 +10,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { COMMENT_MAX_LENGTH, COMMENT_MIN_LENGTH } from '../firebase';
-import { isCommentThreadCached, useComments } from '../hooks/useComments';
+import {
+  canEditComment,
+  formatEditWindowRemaining,
+  isCommentThreadCached,
+  useComments,
+} from '../hooks/useComments';
 import type { CommentItem, MangaVolume, ToastItem, UserProfile } from '../types';
 import { formatDateRu, formatTimeRu, formatVolumeBadge } from '../utils/manga';
 import { AvatarImage } from './CoverImage';
@@ -73,6 +78,7 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
   const [editText, setEditText] = useState('');
   const [editSpoiler, setEditSpoiler] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Reset local view state when navigating to a different thread or volume
   useEffect(() => {
@@ -195,6 +201,24 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
     }
   }, [mode, seriesFilterVolId, commentedVolumes]);
 
+  const hasOwnEditableComment = useMemo(
+    () =>
+      Boolean(authUser) &&
+      visibleComments.some(
+        (c) => c.uid === authUser!.uid && canEditComment(c.createdAtMs, nowMs)
+      ),
+    [authUser, visibleComments, nowMs]
+  );
+
+  useEffect(() => {
+    if (!hasOwnEditableComment) return;
+    setNowMs((prev) => (Date.now() - prev > 5_000 ? Date.now() : prev));
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [hasOwnEditableComment]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
@@ -227,6 +251,14 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
   };
 
   const startEdit = (item: CommentItem) => {
+    const currentNow = Date.now();
+    setNowMs(currentNow);
+    if (!canEditComment(item.createdAtMs, currentNow)) {
+      pushToast('Редактировать комментарий можно только в первые 10 минут после публикации', {
+        tone: 'neutral',
+      });
+      return;
+    }
     setConfirmDeleteId(null);
     setEditingId(item.id);
     setEditText(item.text);
@@ -429,6 +461,7 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
                 <div className="divide-y divide-[#ECEEF2] dark:divide-[#232832]">
                   {visibleComments.map((item) => {
                     const isOwn = Boolean(authUser && item.uid === authUser.uid);
+                    const canEdit = isOwn && canEditComment(item.createdAtMs, nowMs);
                     const canDelete = isOwn || canModerate;
                     const isEditing = editingId === item.id;
                     const isSpoilerHidden = item.hasSpoiler && !revealedSpoilers[item.id];
@@ -477,7 +510,7 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
                           </div>
 
                           {/* Owner / Admin Actions */}
-                          {!isEditing && (isOwn || canDelete) && (
+                          {!isEditing && (canEdit || canDelete) && (
                             <div className="flex items-center gap-1">
                               {confirmDeleteId === item.id ? (
                                 <div className="flex items-center gap-1.5 text-xs">
@@ -502,11 +535,11 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
                                 </div>
                               ) : (
                                 <>
-                                  {isOwn && (
+                                  {canEdit && (
                                     <button
                                       type="button"
                                       onClick={() => startEdit(item)}
-                                      title="Редактировать"
+                                      title={`Редактировать (осталось ${formatEditWindowRemaining(item.createdAtMs, nowMs)})`}
                                       aria-label="Редактировать комментарий"
                                       className="flex h-9 w-9 items-center justify-center rounded-md text-[#646B7A] transition-colors hover:bg-[#F2F4F7] hover:text-[#111318] sm:h-7 sm:w-7 dark:text-[#8B93A3] dark:hover:bg-[#222731] dark:hover:text-[#F3F5F8]"
                                     >
@@ -562,9 +595,17 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
                                 <span>Спойлер</span>
                               </button>
                               <div className="flex items-center gap-2">
-                                {editText.trim().length < COMMENT_MIN_LENGTH && (
+                                {!canEdit ? (
+                                  <span className="text-xs text-[#D93829] dark:text-[#F87171]">
+                                    Время редактирования (10 мин.) истекло
+                                  </span>
+                                ) : editText.trim().length < COMMENT_MIN_LENGTH ? (
                                   <span className="text-xs text-[#646B7A] dark:text-[#8B93A3]">
                                     Мин. {COMMENT_MIN_LENGTH} симв.
+                                  </span>
+                                ) : (
+                                  <span className="font-mono text-xs text-[#646B7A] tabular-nums dark:text-[#8B93A3]">
+                                    осталось {formatEditWindowRemaining(item.createdAtMs, nowMs)}
                                   </span>
                                 )}
                                 <button
@@ -577,7 +618,9 @@ export const CommentsSection: React.FC<CommentsSectionProps> = ({
                                 <button
                                   type="submit"
                                   disabled={
-                                    submitting || editText.trim().length < COMMENT_MIN_LENGTH
+                                    submitting ||
+                                    !canEdit ||
+                                    editText.trim().length < COMMENT_MIN_LENGTH
                                   }
                                   className="h-8 rounded-lg bg-[#111318] px-3.5 text-xs font-semibold text-white hover:bg-[#2A2F3B] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#F3F5F8] dark:text-[#111318] dark:hover:bg-white"
                                 >

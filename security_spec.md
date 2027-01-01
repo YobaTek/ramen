@@ -17,7 +17,7 @@
    - `list` queries MUST match `resource.data.threadId == threadId`.
    - Comment `create`, `update`, and `delete` MUST pair atomically with a valid `quota_tick` on `/users/$(request.auth.uid)` (`hasAtomicQuotaCommit(request.auth.uid)`), enforcing the 300 writes/day limit and cooldowns.
    - Comment text MUST be between 10 and 1000 non-whitespace-trimmed characters (`data.text.size() >= 10 && data.text.trim().size() >= 10 && data.text.size() <= 1000`).
-   - Only the comment author (`existing().uid == request.auth.uid`) may edit `text`/`hasSpoiler`/`edited`/`updatedAt` (with 3s edit cooldown); only the author or a console-assigned verified admin (`exists(/databases/$(database)/documents/admins/$(request.auth.uid))`) may delete a comment.
+   - Only the comment author (`existing().uid == request.auth.uid`) may edit `text`/`hasSpoiler`/`edited`/`updatedAt` within the first 10 minutes after creation (`request.time <= existing().createdAt + duration.value(10, 'm')`, with 3s edit cooldown); only the author or a console-assigned verified admin (`exists(/databases/$(database)/documents/admins/$(request.auth.uid))`) may delete a comment at any time.
 9. **Admin RBAC & Isolation (`/admins/{userId}`)**:
    - Users may only `get` their own `/admins/{userId}` document (`isOwner(userId)`); `list`, `create`, `update`, and `delete` are strictly `false` so additional moderators can only be granted inside the Firebase Console.
    - `isAdmin()` requires `isVerifiedUser()` (`request.auth.token.email_verified == true`) and an `/admins/{uid}` marker document managed exclusively via the Firebase Console.
@@ -27,6 +27,10 @@
 11. **Live Catalog Series Overlay (`/catalogSeries/{seriesId}`)**:
    - Verified users may `get` and `list` ONLY published documents (`resource.data.isPublished == true`).
    - Only verified admins (`isAdmin()`) may `create`, `update`, or `delete` documents, passing `isValidCatalogSeries(incoming(), seriesId)` with strict key checks, size caps, immutable `id`/`createdAt`, and server `request.time`.
+12. **Global Recent Comments Mirror (`/recentComments/{commentId}`)**:
+   - Verified users may `get` documents where `resource.data.isPublic == true`, and `list` documents matching either `resource.data.isPublic == true` (global feed) or `resource.data.uid == request.auth.uid` (profile comment archive).
+   - `create` requires `isValidRecentCommentItem(incoming())` (`isPublic == true`, strict 14-field whitelist, 10..1000 trimmed text), atomic `quota_tick`, AND `existsAfter` verification that the corresponding `/commentThreads/$(incoming().threadId)/comments/$(commentId)` document is committed in the same batch.
+   - `update` is author-only within the first 10 minutes after creation (`request.time <= existing().createdAt + duration.value(10, 'm')`) with a 3s cooldown and restricted to `['text', 'hasSpoiler', 'edited', 'updatedAt']` + atomic `quota_tick`; `delete` is author-or-admin at any time + atomic `quota_tick`.
 
 ## 2. Adversarial Attack Payloads (Must Return PERMISSION_DENIED)
 1. **Unauthenticated Read** (`GET /users/userA`) — `auth: null`.
@@ -54,4 +58,7 @@
 23. **Catalog Volume Shadow Field & Oversized Description** (`CREATE /catalogVolumes/bad-vol`) — admin payload with extra `evilFlag: true` or `desc` > 4000 chars or `javascript:` cover URL.
 24. **Non-Admin Catalog Series Status Tampering** (`UPDATE /catalogSeries/chainsaw-man`) — non-admin user attempting to flip a series status to `Завершена` to unlock medals.
 25. **Arbitrary Third-Party Avatar URL / IP-Logger Injection** (`UPDATE /users/userA` or `CREATE /commentThreads/.../comments/...`) — setting `avatarUrl` / `authorAvatarUrl` to an unapproved third-party host (`https://tracker.example/pixel.png`).
+26. **Orphaned Recent Comment Feed Forgery** (`CREATE /recentComments/c_999`) — creating a `/recentComments` document without committing the matching `/commentThreads/{threadId}/comments/c_999` document in the same batch, or with `isPublic: false`.
+27. **Cross-User Recent Comment Hijack** (`UPDATE` / `DELETE /recentComments/c_1`) — non-author non-admin attempting to edit or delete another user's recent comment mirror entry.
+28. **Expired Comment Edit Window** (`UPDATE /commentThreads/series_abc/comments/c_old` or `UPDATE /recentComments/c_old`) — author attempting to edit a comment more than 10 minutes after `existing().createdAt`.
 

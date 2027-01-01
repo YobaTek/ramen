@@ -305,6 +305,103 @@
         "updatedAt"
       ]
     },
+    "RecentCommentItem": {
+      "title": "RecentCommentItem",
+      "description": "Global recent-comments feed mirror entry written atomically alongside /commentThreads/{threadId}/comments/{commentId}.",
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "description": "Deterministic ASCII thread ID (series_<hash> or oneshot_<volumeId>) linking back to the commented title.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the comment author.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Public display name snapshot of the author (no email/PII).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "authorUsername": {
+          "type": "string",
+          "description": "Public collector handle snapshot of the author.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.-]+$"
+        },
+        "authorAvatarUrl": {
+          "type": "string",
+          "description": "Empty string, built-in preset (/avatars/*.webp), or official HTTPS Google profile photo (*.googleusercontent.com).",
+          "maxLength": 500
+        },
+        "volumeId": {
+          "type": "string",
+          "description": "Optional specific volume ID within the series (empty string for general series comments).",
+          "maxLength": 128
+        },
+        "volumeLabel": {
+          "type": "string",
+          "description": "Optional display badge for the tagged volume (e.g. 'Том 05').",
+          "maxLength": 32
+        },
+        "text": {
+          "type": "string",
+          "description": "Plain-text comment body.",
+          "minLength": 10,
+          "maxLength": 1000
+        },
+        "hasSpoiler": {
+          "type": "boolean",
+          "description": "Whether the comment text should be hidden behind a spoiler veil until clicked."
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "True if the author has edited the comment after posting."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Always true; enables verified-user list queries on the global recent comments feed."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Epoch milliseconds for display formatting and sorting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the comment was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest comment edit."
+        }
+      },
+      "required": [
+        "threadId",
+        "uid",
+        "authorName",
+        "authorUsername",
+        "authorAvatarUrl",
+        "volumeId",
+        "volumeLabel",
+        "text",
+        "hasSpoiler",
+        "edited",
+        "isPublic",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "AdminRole": {
       "title": "AdminRole",
       "description": "Console-managed marker document granting moderation and catalog admin permissions to a Firebase Auth UID.",
@@ -566,6 +663,12 @@
         "$ref": "#/entities/CommentItem"
       },
       "description": "Verified-user comments scoped to a series or oneshot thread (optionally tagged to a specific volume)."
+    },
+    "/recentComments/{commentId}": {
+      "schema": {
+        "$ref": "#/entities/RecentCommentItem"
+      },
+      "description": "Global newest-first community comments mirror keyed by inverted comment ID for homepage recent activity display."
     },
     "/admins/{userId}": {
       "schema": {

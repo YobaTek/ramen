@@ -8,7 +8,7 @@ import type {
 } from '../types';
 
 export const ASSET_BASE_URL = 'https://yobatek.github.io/ramen/';
-export const COVER_CACHE_VERSION = '20261231-1';
+export const COVER_CACHE_VERSION = '20261231-5';
 
 export function getSeriesStatusBadgeClass(status?: string | null): string {
   const normalized = (status || '').trim().toLowerCase();

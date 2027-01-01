@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatFirebaseAuthError } from '../hooks/useAuth';
+import { useUserComments } from '../hooks/useComments';
 import type {
   ActivityItem,
   AuthorRecord,
@@ -31,6 +32,7 @@ import type {
   PublisherRecord,
   SeriesGroup,
   ShelfTab,
+  ToastItem,
   UserProfile,
 } from '../types';
 import {
@@ -58,6 +60,7 @@ import {
   ProfileMedalsShowcase,
   ProfileRecentMedalsBar,
 } from './SeriesMedals';
+import { ProfileCommentsTab } from './ProfileCommentsTab';
 import { VolumeCard } from './VolumeCard';
 
 interface ProfileViewProps {
@@ -89,9 +92,10 @@ interface ProfileViewProps {
   onToggleRead: (vol: MangaVolume) => void;
   onToggleWishlist: (vol: MangaVolume) => void;
   onContextMenu: (e: React.MouseEvent, vol: MangaVolume) => void;
+  pushToast: (message: string, options?: { tone?: ToastItem['tone']; undo?: () => void }) => void;
 }
 
-type ProfileSectionTab = 'overview' | 'owned' | 'read' | 'wishlist' | 'medals';
+type ProfileSectionTab = 'overview' | 'owned' | 'read' | 'wishlist' | 'medals' | 'comments';
 type ProfileListSort = 'recent' | 'rating_desc' | 'title' | 'year_desc';
 
 const GENRE_PALETTE = [
@@ -425,6 +429,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onToggleRead,
   onToggleWishlist,
   onContextMenu,
+  pushToast,
 }) => {
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
@@ -437,6 +442,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [tabQuery, setTabQuery] = useState('');
   const [tabSort, setTabSort] = useState<ProfileListSort>('recent');
   const tabsBarRef = useRef<HTMLDivElement>(null);
+
+  const {
+    comments: userComments,
+    loading: userCommentsLoading,
+    loadingMore: userCommentsLoadingMore,
+    submitting: userCommentsSubmitting,
+    loaded: userCommentsLoaded,
+    hasMore: userCommentsHasMore,
+    loadError: userCommentsError,
+    loadMore: loadMoreUserComments,
+    refresh: refreshUserComments,
+    editUserComment,
+    deleteUserComment,
+  } = useUserComments({
+    authUser,
+    isCloudVerified,
+    pushToast,
+  });
 
   const allSeriesMedalStates = useMemo(
     () => getAllSeriesMedalStates(seriesGroups, collection),
@@ -641,7 +664,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   }, [profileTab, allRecentOwned, allRecentRead, allWishlist]);
 
   const filteredTabVolumes = useMemo(() => {
-    if (profileTab === 'overview' || profileTab === 'medals' || tabMode === 'series') return [];
+    if (
+      profileTab === 'overview' ||
+      profileTab === 'medals' ||
+      profileTab === 'comments' ||
+      tabMode === 'series'
+    ) {
+      return [];
+    }
     const q = tabQuery.trim().toLowerCase();
 
     let list = activeTabBaseVolumes.filter((v) => {
@@ -679,7 +709,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   }, [profileTab, tabMode, activeTabBaseVolumes, collection, tabQuery, tabSort]);
 
   const filteredTabSeries = useMemo(() => {
-    if (profileTab === 'overview' || profileTab === 'medals' || tabMode !== 'series') return [];
+    if (
+      profileTab === 'overview' ||
+      profileTab === 'medals' ||
+      profileTab === 'comments' ||
+      tabMode !== 'series'
+    ) {
+      return [];
+    }
     const q = tabQuery.trim().toLowerCase();
 
     const latestBySeriesKey = new Map<string, number>();
@@ -2124,6 +2161,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 { id: 'read', label: 'Прочитанное', count: allRecentRead.length },
                 { id: 'wishlist', label: 'Желаемое', count: allWishlist.length },
                 { id: 'medals', label: 'Медали', count: recentEarnedMedals.length },
+                {
+                  id: 'comments',
+                  label: 'Комментарии',
+                  count: userCommentsLoaded ? userComments.length : null,
+                },
               ] as const
             ).map((tab) => {
               const isActive = profileTab === tab.id;
@@ -2173,13 +2215,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
 
-        {/* DEDICATED MEDALS TAB OR FULL LIST VIEW FOR ACTIVE PROFILE TAB */}
+        {/* DEDICATED MEDALS / COMMENTS TAB OR FULL LIST VIEW FOR ACTIVE PROFILE TAB */}
         {profileTab === 'medals' ? (
           <ProfileMedalsShowcase
             seriesMedals={allSeriesMedalStates}
             completedFinishedCount={completedFinishedSeriesCount}
             onInspectMedal={setActiveMedal}
             onOpenSeriesMap={() => onNavigateShelf('series_map')}
+          />
+        ) : profileTab === 'comments' ? (
+          <ProfileCommentsTab
+            comments={userComments}
+            loading={userCommentsLoading}
+            loadingMore={userCommentsLoadingMore}
+            submitting={userCommentsSubmitting}
+            loaded={userCommentsLoaded}
+            hasMore={userCommentsHasMore}
+            loadError={userCommentsError}
+            onLoadMore={() => void loadMoreUserComments()}
+            onRefresh={refreshUserComments}
+            onEditComment={editUserComment}
+            onDeleteComment={deleteUserComment}
+            volumes={volumes}
+            seriesGroups={seriesGroups}
+            onOpenVolume={onOpenVolume}
+            onOpenSeries={onOpenSeries}
+            onNavigateCatalog={() => onNavigateTab('catalog')}
           />
         ) : profileTab !== 'overview' ? (
           <section className="space-y-5">

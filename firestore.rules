@@ -373,6 +373,71 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRecentCommentItem(data) {
+      return data.keys().hasAll([
+          'threadId',
+          'uid',
+          'authorName',
+          'authorUsername',
+          'authorAvatarUrl',
+          'volumeId',
+          'volumeLabel',
+          'text',
+          'hasSpoiler',
+          'edited',
+          'isPublic',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'threadId',
+          'uid',
+          'authorName',
+          'authorUsername',
+          'authorAvatarUrl',
+          'volumeId',
+          'volumeLabel',
+          'text',
+          'hasSpoiler',
+          'edited',
+          'isPublic',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.threadId is string
+        && isValidId(data.threadId)
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 80
+        && data.authorUsername is string
+        && data.authorUsername.size() >= 1
+        && data.authorUsername.size() <= 40
+        && data.authorUsername.matches('^[a-zA-Z0-9_.-]+$')
+        && isSafeAvatarUrl(data.authorAvatarUrl)
+        && data.volumeId is string
+        && data.volumeId.size() <= 128
+        && (data.volumeId == '' || isValidId(data.volumeId))
+        && data.volumeLabel is string
+        && data.volumeLabel.size() <= 32
+        && data.text is string
+        && data.text.size() >= 10
+        && data.text.trim().size() >= 10
+        && data.text.size() <= 1000
+        && data.hasSpoiler is bool
+        && data.edited is bool
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.createdAtMs is number
+        && data.createdAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidCatalogVolume(data, volumeId) {
       return data.keys().hasAll([
           'id',
@@ -658,6 +723,7 @@ service cloud.firestore {
         && incoming().edited == true
         && incoming().updatedAt == request.time
         && request.time >= existing().updatedAt + duration.value(3, 's')
+        && request.time <= existing().createdAt + duration.value(10, 'm')
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'text',
           'hasSpoiler',
@@ -668,6 +734,61 @@ service cloud.firestore {
 
       allow delete: if isVerifiedUser()
         && isValidId(threadId)
+        && isValidId(commentId)
+        && (existing().uid == request.auth.uid || isAdmin())
+        && hasAtomicQuotaCommit(request.auth.uid);
+    }
+
+    // --- Collection Group: /{path=**}/comments/{commentId} (Read-only historical fallback) ---
+    match /{path=**}/comments/{commentId} {
+      allow get: if false;
+      allow list: if isVerifiedUser()
+        && (resource.data.createdAtMs >= 0 || resource.data.uid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // --- Collection: /recentComments/{commentId} (Global Newest-First Community Comments Feed) ---
+    match /recentComments/{commentId} {
+      allow get: if isVerifiedUser()
+        && isValidId(commentId)
+        && resource.data.isPublic == true;
+
+      allow list: if isVerifiedUser()
+        && (resource.data.isPublic == true || resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(commentId)
+        && isValidRecentCommentItem(incoming())
+        && incoming().edited == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/commentThreads/$(incoming().threadId)/comments/$(commentId))
+        && hasAtomicQuotaCommit(request.auth.uid);
+
+      allow update: if isVerifiedUser()
+        && isValidId(commentId)
+        && isValidRecentCommentItem(incoming())
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().threadId == existing().threadId
+        && incoming().volumeId == existing().volumeId
+        && incoming().volumeLabel == existing().volumeLabel
+        && incoming().isPublic == existing().isPublic
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAt == existing().createdAt
+        && incoming().edited == true
+        && incoming().updatedAt == request.time
+        && request.time >= existing().updatedAt + duration.value(3, 's')
+        && request.time <= existing().createdAt + duration.value(10, 'm')
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'text',
+          'hasSpoiler',
+          'edited',
+          'updatedAt'
+        ])
+        && hasAtomicQuotaCommit(request.auth.uid);
+
+      allow delete: if isVerifiedUser()
         && isValidId(commentId)
         && (existing().uid == request.auth.uid || isAdmin())
         && hasAtomicQuotaCommit(request.auth.uid);

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   ArrowRight,
   Bookmark,
@@ -26,6 +27,7 @@ import {
   isOneshotVolume,
 } from '../utils/manga';
 import { MangaCover } from './CoverImage';
+import { RecentCommentsSection } from './RecentCommentsSection';
 import { TelegramNewsSection } from './TelegramNewsSection';
 import { VolumeCard } from './VolumeCard';
 
@@ -52,10 +54,14 @@ interface HomeViewProps {
   totalAuthors: number;
   totalPublishers: number;
   collection: Record<string, CollectionEntry>;
+  authUser: User | null;
+  isCloudVerified: boolean;
+  onRequireAuth: () => void;
   onNavigateTab: (tab: NavTab) => void;
   onOpenCatalogMode: (mode: CatalogMode) => void;
   onNavigateShelf: (tab: ShelfTab) => void;
   onOpenVolume: (vol: MangaVolume) => void;
+  onOpenSeries: (seriesName: string) => void;
   onToggleOwned: (vol: MangaVolume) => void;
   onToggleRead: (vol: MangaVolume) => void;
   onToggleWishlist: (vol: MangaVolume) => void;
@@ -68,10 +74,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   totalAuthors,
   totalPublishers,
   collection,
+  authUser,
+  isCloudVerified,
+  onRequireAuth,
   onNavigateTab,
   onOpenCatalogMode,
   onNavigateShelf,
   onOpenVolume,
+  onOpenSeries,
   onToggleOwned,
   onToggleRead,
   onToggleWishlist,
@@ -625,6 +635,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </section>
       )}
+
+      {/* Section 5: Recent Community Comments */}
+      <RecentCommentsSection
+        volumes={volumes}
+        seriesGroups={seriesGroups}
+        authUser={authUser}
+        isCloudVerified={isCloudVerified}
+        onRequireAuth={onRequireAuth}
+        onOpenVolume={onOpenVolume}
+        onOpenSeries={onOpenSeries}
+        onNavigateCatalog={() => onNavigateTab('catalog')}
+      />
     </div>
   );
 };

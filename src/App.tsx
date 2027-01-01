@@ -1350,10 +1350,14 @@ export default function App() {
               totalAuthors={totalUniqueAuthors}
               totalPublishers={totalUniquePublishers}
               collection={collection}
+              authUser={authState.user}
+              isCloudVerified={authState.isCloudVerified}
+              onRequireAuth={openAuthModal}
               onNavigateTab={navigateTab}
               onOpenCatalogMode={handleOpenCatalogMode}
               onNavigateShelf={navigateShelf}
               onOpenVolume={handleOpenVolume}
+              onOpenSeries={handleOpenSeries}
               onToggleOwned={toggleOwned}
               onToggleRead={toggleRead}
               onToggleWishlist={toggleWishlist}
@@ -1496,6 +1500,7 @@ export default function App() {
               onToggleRead={toggleRead}
               onToggleWishlist={toggleWishlist}
               onContextMenu={handleContextMenu}
+              pushToast={pushToast}
             />
           )}
         </main>
